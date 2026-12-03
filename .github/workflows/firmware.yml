@@ -1,0 +1,37 @@
+name: Clock firmware
+
+on:
+  push:
+    branches: [main]
+    paths: ['firmware/**', '.github/workflows/firmware.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/**/platformio.ini') }}
+      - run: pip install platformio
+      - name: Build test firmware
+        run: pio run -d firmware/test
+      - name: Collect files
+        run: |
+          mkdir out
+          cp firmware/test/.pio/build/tc001/firmware.bin out/zeropixel-test-ota.bin
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: firmware, path: out }
+      - name: Publish to the "firmware-latest" release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view firmware-latest >/dev/null 2>&1 || gh release create firmware-latest --title "Clock firmware (latest build)" --notes "Built automatically from main." --prerelease
+          gh release upload firmware-latest out/* --clobber
