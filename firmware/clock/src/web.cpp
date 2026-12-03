@@ -34,7 +34,8 @@ static void statsTo(JsonObject o) {
   o["rotation"] = settings.rotation;
   if (hasSensor) { o["temp"] = roundf((sensorTemp + settings.tempOffset) * 10) / 10; o["hum"] = (int)roundf(sensorHum); }
   o["lux"] = ldrRaw; o["uptime"] = millis() / 1000; o["matrix"] = screenOn; o["app"] = currentAppName;
-  o["bri"] = settings.brightness; o["ram"] = ESP.getFreeHeap(); o["timeSynced"] = timeValid(); o["time"] = (long)time(nullptr);
+  o["bri"] = settings.brightness; o["ram"] = ESP.getFreeHeap(); o["ramMin"] = ESP.getMinFreeHeap();
+  o["resetReason"] = resetReason; o["crashes"] = crashCount; o["timeSynced"] = timeValid(); o["time"] = (long)time(nullptr);
 }
 
 static void settingsTo(JsonObject s) {

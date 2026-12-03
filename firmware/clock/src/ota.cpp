@@ -5,6 +5,12 @@
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <HTTPUpdate.h>
+#include <Preferences.h>
+
+// The version we last tried to install. If the clock still runs an older one afterwards,
+// that install failed: don't keep retrying it automatically.
+static String triedVersion() { Preferences p; p.begin("zpota", true); String v = p.getString("tried", ""); p.end(); return v; }
+static void setTried(const String& v) { Preferences p; p.begin("zpota", false); p.putString("tried", v); p.end(); }
 
 #define RELEASE_URL "https://github.com/MightyX3N/ZeroPixel/releases/download/firmware-latest/"
 
@@ -48,6 +54,7 @@ static void install() {
   installing = true;
   updateStatus = "Installing " + updateAvailable;
   setUpdateProgress(0);
+  setTried(updateAvailable);
   WiFiClientSecure tls; tls.setInsecure();
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   httpUpdate.rebootOnUpdate(true);
@@ -74,7 +81,10 @@ void updateTask(void*) {
         wantCheck = false; first = false; lastCheck = millis();
         updateStatus = "Checking...";
         check();
-        if (updateAvailable.length() && settings.autoUpdate) wantInstall = true;
+        if (updateAvailable.length() && settings.autoUpdate) {
+          if (triedVersion() == updateAvailable) updateStatus = "Version " + updateAvailable + " didn't install last time - install it by hand";
+          else wantInstall = true;
+        }
       }
       if (wantInstall) {
         wantInstall = false;

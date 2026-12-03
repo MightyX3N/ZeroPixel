@@ -245,6 +245,10 @@ void requestUpdateCheck();
 void requestUpdateInstall();
 bool updateInstalling();
 
+// main.cpp
+extern String resetReason;
+extern int crashCount;
+
 // web.cpp
 void webBegin();
 void webLoop();

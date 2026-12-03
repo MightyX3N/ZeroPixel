@@ -3,6 +3,10 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
+#include <esp_bt.h>
+
+String resetReason;
+int crashCount = 0;   // crashes in a row since the last clean start
 
 SemaphoreHandle_t dataLock;
 float sensorTemp = 0, sensorHum = 0;
@@ -36,10 +40,20 @@ void setup() {
   digitalWrite(PIN_BUZZER, LOW);  // the buzzer beeps when this pin floats
   Serial.begin(115200);
   dataLock = xSemaphoreCreateRecursiveMutex();
+  // why did we start? (shown on the web page; repeated crashes switch off the risky parts)
+  esp_reset_reason_t rr = esp_reset_reason();
+  const char* names[] = {"unknown", "power on", "external", "software restart", "crash", "watchdog", "watchdog", "watchdog", "deep sleep", "low power", "SDIO"};
+  resetReason = (int)rr < 11 ? names[(int)rr] : "unknown";
+  bool crashed = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT || rr == ESP_RST_BROWNOUT;
+  if (rr == ESP_RST_BROWNOUT) resetReason = "low power (brownout)";
+  { Preferences p; p.begin("zpboot", false); crashCount = crashed ? p.getInt("crashes", 0) + 1 : 0; p.putInt("crashes", crashCount); p.end(); }
   loadConfig();
+  if (crashCount >= 3 && settings.ble) { settings.ble = false; saveConfigSoon(); }  // Bluetooth is the heaviest part: turn it off
+  // Bluetooth off: give its memory back to the rest of the clock (it is only reserved when needed)
+  if (!settings.ble) esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
   displayBegin();
   soundBegin();
-  showMessage("ZEROPIXEL", 0x3EE0A1, 1500);
+  showMessage(crashCount ? "RESTARTED: " + resetReason : String("ZEROPIXEL"), crashCount ? 0xFF9F1C : 0x3EE0A1, crashCount ? 4000 : 1500);
   startWifi();
   configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com", "time.cloudflare.com");
   MDNS.begin("zeropixel");
@@ -51,6 +65,9 @@ void setup() {
 }
 
 void loop() {
+  // running fine for 2 minutes: the crash streak is over
+  static bool cleared = false;
+  if (!cleared && crashCount && millis() > 120000) { cleared = true; Preferences p; p.begin("zpboot", false); p.putInt("crashes", 0); p.end(); }
   webLoop();
   displayLoop();
   soundLoop();

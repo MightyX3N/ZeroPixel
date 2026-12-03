@@ -254,8 +254,9 @@ function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.t
  $('#sw').onclick=()=>{const v=collect($('#wf'));if(!v.ssid)return toast('Enter the network name');post('/api/wifi',v);toast('Restarting…')};
  $('#bsave').onclick=()=>{const v=collect($('#bf'));post('/api/settings',v).then(()=>toast(v.ble!==s.ble?'Saved — the clock restarts':'Saved'))};
  $('#rb').onclick=()=>{if(confirm('Restart the clock?'))post('/api/reboot')}}
-async function renderUpdate(){const u=await api('GET','/api/update').catch(()=>({}));
- $('#body').innerHTML=`<div class=card><h3>Updates from GitHub</h3><p class=muted>Running v${esc(u.current||S.stats.version)} · ${esc(u.status||'')}</p>
+async function renderUpdate(){const u=await api('GET','/api/update').catch(()=>({}));const st=S.stats;
+ $('#body').innerHTML=`<div class=card><h3>Updates from GitHub</h3><p class=muted>Running v${esc(u.current||st.version)} · ${esc(u.status||'')}</p>
+ <p class=muted>Last start: <b>${esc(st.resetReason||'?')}</b>${st.crashes?` · ${st.crashes} crash${st.crashes>1?'es':''} in a row`:''} · free memory ${Math.round((st.ram||0)/1024)} KB (lowest ${Math.round((st.ramMin||0)/1024)} KB)</p>
  <div class=form>${field('auto','Install updates automatically','bool',0,u.auto)}
  <div class=row><button class=btn id=chk>Check now</button>${u.available?`<button class="btn pr" id=ins>Install ${esc(u.available)}</button>`:''}</div>
  <p class=muted style="margin:0">With automatic updates off, a new version shows up as UPDATE on the clock (also in the idle cycle) and can be installed there from Settings.</p></div></div>
