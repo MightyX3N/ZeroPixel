@@ -71,6 +71,7 @@ static void toJson(JsonDocument& d) {
   s["autoSwitch"] = settings.autoSwitch; s["transition"] = settings.transition;
   s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
   s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
+  s["autoUpdate"] = settings.autoUpdate;
   d["seeded"] = seeded;
   JsonArray fa = d["folders"].to<JsonArray>();
   for (Folder* f : folders) { JsonObject o = fa.add<JsonObject>(); o["id"] = f->id; o["name"] = f->name; o["icon"] = f->icon; }
@@ -95,6 +96,7 @@ static void fromJson(JsonDocument& d) {
   settings.rotation = s["rotation"] | 0;
   settings.tempOffset = s["tempOffset"] | 0.0f;
   settings.idleSeconds = s["idleSeconds"] | 30;
+  settings.autoUpdate = s["autoUpdate"] | true;
   seeded = d["seeded"] | false;
   for (Folder* f : folders) delete f;
   folders.clear();

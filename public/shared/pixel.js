@@ -142,6 +142,7 @@ const ICON_SRC = {
   battery: [{ w: 0xe8eef5, g: 0x2bd96b }, '........', '........', 'wwwwwww.', 'wgggggww', 'wgggggww', 'wwwwwww.', '........', '........'],
   thermo: [{ w: 0xe8eef5, r: 0xff3b30 }, '...w....', '..w.w...', '..wrw...', '..wrw...', '..wrw...', '.wrrrw..', '.wrrrw..', '..www...'],
   drop: [{ b: 0x3d9bff, B: 0x9cd0ff }, '...b....', '...b....', '..bbb...', '.bbbbb..', '.bBbbb..', '.bBbbb..', '..bbb...', '........'],
+  update: [{ g: 0x2bd96b, w: 0xe8eef5 }, '...gg...', '...gg...', '.gggggg.', '..gggg..', '...gg...', 'w......w', 'wwwwwwww', '........'],
   candle: [{ y: 0xffd24a, o: 0xff8000, k: 0x302018, w: 0xf2eee4, r: 0xd01818, g: 0x1e7a32 }, '...y....', '...o....', '...k....', '..wwr...', '..wrw...', '..rww...', '..wwr...', 'gggggggg'],
 };
 export const DEFAULT_ICONS = Object.fromEntries(Object.entries(ICON_SRC).map(([name, [pal, ...rows]]) => [

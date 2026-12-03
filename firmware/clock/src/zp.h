@@ -82,6 +82,7 @@ struct Settings {
   String nasUrl;
   uint8_t rotation = 0;  // 0 horizontal, 1 vertical (turned left), 2 vertical (turned right), 3 upside down
   float tempOffset = 0;
+  bool autoUpdate = true;
 };
 void applyRotation();
 extern Settings settings;
@@ -182,6 +183,14 @@ void soundBegin();
 void soundLoop();
 void playRtttl(const String& s);
 String namedSound(const String& name);
+
+// ota.cpp
+extern String updateAvailable, updateStatus;
+int compareVersions(const String& a, const String& b);
+void updateTask(void*);
+void requestUpdateCheck();
+void requestUpdateInstall();
+bool updateInstalling();
 
 // web.cpp
 void webBegin();

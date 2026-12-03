@@ -46,6 +46,17 @@ static void iconText(Canvas& c, const int32_t* icon, const String& text, const P
   }
 }
 
+// Draw "12:34" centred; a hidden colon keeps its width so the digits never move.
+static void timeText(Canvas& c, const String& str, bool colonOn, int y, const Paint& p, int x0 = 0, int x1 = -1) {
+  if (x1 < 0) x1 = c.w;
+  int x = x0 + (x1 - x0 - textWidth(str)) / 2;
+  for (size_t i = 0; i < str.length(); i++) {
+    String ch = String(str[i]);
+    if (str[i] == ':' && !colonOn) { x += textWidth(ch) + 1; continue; }
+    x += drawText(c, ch, x, y, p) + 1;
+  }
+}
+
 static void drawClock(App* a, Canvas& c) {
   JsonObjectConst k = a->cfg.as<JsonObjectConst>();
   if (!timeValid()) { drawTextCenter(c, "--:--", 1, Paint{}); return; }
@@ -60,7 +71,6 @@ static void drawClock(App* a, Canvas& c) {
   if (!h24) { h %= 12; if (!h) h = 12; }
   String hh = h24 ? pad2(h) : String(h);
   bool colonOn = !blink || tv.tv_usec < 500000;
-  String colon = colonOn ? ":" : " ";
   int wd = (t.tm_wday + 6) % 7;
   if (vertical()) {
     // stacked: hours, blinking dot, minutes, seconds bar, day of month, weekday
@@ -79,10 +89,10 @@ static void drawClock(App* a, Canvas& c) {
     for (int i = 0; i < 7; i++) c.hline(2 + i * 4, 7, 3, i == wd ? accent : scaleColor(p.a, 0.22f));
   };
   if (style == "classic") {
-    drawTextCenter(c, hh + colon + pad2(t.tm_min), weekday ? 1 : 2, p);
+    timeText(c, hh + ":" + pad2(t.tm_min), colonOn, weekday ? 1 : 2, p);
     if (weekday) bar();
   } else if (style == "seconds") {
-    drawTextCenter(c, hh + colon + pad2(t.tm_min) + colon + pad2(t.tm_sec), 1, p);
+    timeText(c, hh + ":" + pad2(t.tm_min) + ":" + pad2(t.tm_sec), colonOn, 1, p);
     c.hline(0, 7, MW, scaleColor(accent, 0.18f));
     c.hline(0, 7, (MW * (t.tm_sec + 1)) / 60, accent);
   } else if (style == "calendar") {
@@ -90,7 +100,7 @@ static void drawClock(App* a, Canvas& c) {
     c.rect(0, 2, 8, 6, 0xF2F2F2);
     Paint dark; dark.a = 0x000001;
     drawTextCenter(c, pad2(t.tm_mday), 3, dark, 0, 0, 8);
-    drawTextCenter(c, hh + colon + pad2(t.tm_min), 2, p, 0, 9, MW);
+    timeText(c, hh + ":" + pad2(t.tm_min), colonOn, 2, p, 9, MW);
   } else {
     String str = hh + ":" + pad2(t.tm_min);
     int x = (MW - textWidth(str, 1)) / 2, y = weekday ? 0 : 1;
@@ -182,11 +192,15 @@ static void drawCandle(App* a, Canvas& c) {
 
   if (vertical()) {
     // holder
+    const uint32_t G1 = 0x2FA84A, G2 = 0x1E7A32, G3 = 0x14551F, BERRY = 0xE02020;
     if (pine) {
-      for (int x = 0; x < 8; x++) { c.set(x, 30, (x % 3) ? 0x1E7A32 : 0x2FA84A); c.set(x, 31, 0x14551F); }
-      c.set(1, 29, 0x2FA84A); c.set(6, 29, 0x1E7A32); c.set(2, 30, 0xE02020); c.set(5, 31, 0xE02020);
-    } else c.hline(1, 30, 6, 0xB08D57);
-    int bottom = pine ? 29 : 29;
+      // three rows of pine, the same on both sides, with two berries
+      for (int x = 1; x < 7; x++) c.set(x, 29, (x == 1 || x == 6) ? G2 : G1);
+      for (int x = 0; x < 8; x++) c.set(x, 30, (x == 0 || x == 7) ? G2 : G1);
+      for (int x = 0; x < 8; x++) c.set(x, 31, G3);
+      c.set(1, 30, BERRY); c.set(6, 30, BERRY);
+    } else c.hline(1, 29, 6, 0xB08D57);
+    int bottom = 29;
     for (int i = 0; i < whole; i++) {
       int y = bottom - 1 - i, day = days - i;  // bottom row is the last day
       float f = (i == whole - 1 && smooth) ? constrain(frac, 0.3f, 1.0f) : 1.0f;
@@ -210,7 +224,15 @@ static void drawCandle(App* a, Canvas& c) {
   }
   // horizontal: candle lying down, flame at the right end
   int x0 = 0;
-  if (pine) { for (int y = 1; y < 7; y++) c.set(0, y, (y % 2) ? 0x1E7A32 : 0x2FA84A); c.set(1, 2, 0xE02020); c.set(1, 5, 0x2FA84A); x0 = 2; }
+  if (pine) {
+    // the same pine holder as standing up, turned on its side
+    const uint32_t G1 = 0x2FA84A, G2 = 0x1E7A32, G3 = 0x14551F, BERRY = 0xE02020;
+    for (int y = 0; y < 8; y++) c.set(0, y, G3);
+    for (int y = 0; y < 8; y++) c.set(1, y, (y == 0 || y == 7) ? G2 : G1);
+    for (int y = 1; y < 7; y++) c.set(2, y, (y == 1 || y == 6) ? G2 : G1);
+    c.set(1, 1, BERRY); c.set(1, 6, BERRY);
+    x0 = 3;
+  }
   for (int i = 0; i < whole; i++) {
     int x = x0 + i, day = days - i;
     float f = (i == whole - 1 && smooth) ? constrain(frac, 0.3f, 1.0f) : 1.0f;
@@ -432,7 +454,7 @@ void fetchTask(void*) {
   Wire.begin(PIN_SDA, PIN_SCL);
   for (;;) {
     readSensors();
-    if (WiFi.status() == WL_CONNECTED && !updating()) {
+    if (WiFi.status() == WL_CONNECTED && !updating() && !updateInstalling()) {
       Job job; bool have = false;
       {
         Lock l;

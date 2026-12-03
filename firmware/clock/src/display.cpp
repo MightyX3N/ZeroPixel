@@ -42,7 +42,7 @@ void showMessage(const String& text, uint32_t color, uint32_t ms) { message = te
 void setUpdateProgress(int pct) { updatePct = pct; }
 
 // ================================================================== navigation model
-enum Kind { K_APP, K_PUSHED, K_FOLDER, K_SETTINGS };
+enum Kind { K_APP, K_PUSHED, K_FOLDER, K_SETTINGS, K_UPDATE };
 struct Item { Kind kind; App* app; PushedApp* p; Folder* f; String key; };
 
 static String openFolder;          // "" = top level
@@ -60,6 +60,7 @@ static std::vector<Item> listItems(const String& folder) {
     if (p->pos >= 0 && p->pos < (int)out.size()) out.insert(out.begin() + p->pos, it); else out.push_back(it);
   }
   for (Folder* f : folders) out.push_back({K_FOLDER, nullptr, nullptr, f, "f:" + f->id});
+  if (updateAvailable.length() && !settings.autoUpdate) out.push_back({K_UPDATE, nullptr, nullptr, nullptr, "u:"});
   out.push_back({K_SETTINGS, nullptr, nullptr, nullptr, "s:"});
   return out;
 }
@@ -70,6 +71,7 @@ static std::vector<Item> cycleItems() {
     Item it{K_PUSHED, nullptr, p, nullptr, "p:" + p->name};
     if (p->pos >= 0 && p->pos < (int)out.size()) out.insert(out.begin() + p->pos, it); else out.push_back(it);
   }
+  if (updateAvailable.length() && !settings.autoUpdate) out.push_back({K_UPDATE, nullptr, nullptr, nullptr, "u:"});
   return out;
 }
 static int indexOf(const std::vector<Item>& l, const String& key) {
@@ -222,6 +224,14 @@ static std::vector<MItem> settingsMenu() {
   v.push_back(numberItem("EACH", "hourglass", 3, 60, 1, "S", [] { return (int)settings.appSeconds; }, [](int x) { settings.appSeconds = x; }));
   MItem am; am.label = "APPS"; am.icon = "folder"; am.ok = [] { menus.push_back({appsMenu, 0}); };
   v.push_back(am);
+  v.push_back(boolItem("AUTO UPD", "update", []() -> bool& { return settings.autoUpdate; }));
+  MItem upd; upd.label = "UPDATE"; upd.icon = "update";
+  upd.value = [] { return updateAvailable.length() ? updateAvailable : String("CHECK"); };
+  upd.ok = [] {
+    if (updateAvailable.length()) { requestUpdateInstall(); showMessage("UPDATING", 0x3D9BFF, 4000); }
+    else { requestUpdateCheck(); showMessage("CHECKING", 0x8790A3, 3000); }
+  };
+  v.push_back(upd);
   MItem info; info.label = "INFO"; info.icon = "globe";
   info.ok = [] { showMessage(WiFi.localIP().toString() + "  V" ZP_VERSION, 0x3EE0A1, 9000); };
   v.push_back(info);
@@ -233,6 +243,17 @@ static void openItem(const Item& it) {
   if (it.kind == K_FOLDER) { openFolder = it.f->id; auto l = listItems(openFolder); selKey = l.empty() ? "" : l[0].key; beginTransition(1); return; }
   if (it.kind == K_SETTINGS) { menus.push_back({settingsMenu, 0}); editing = false; beginTransition(1); return; }
   if (it.kind == K_APP) { App* a = it.app; menus.push_back({[a] { return appMenu(a); }, 0}); editing = false; beginTransition(1); return; }
+  if (it.kind == K_UPDATE) {
+    menus.push_back({[] {
+      std::vector<MItem> v;
+      MItem go; go.label = "INSTALL"; go.icon = "update"; go.value = [] { return updateAvailable; };
+      go.ok = [] { menus.clear(); requestUpdateInstall(); showMessage("UPDATING", 0x3D9BFF, 4000); };
+      v.push_back(go);
+      v.push_back(backItem());
+      return v;
+    }, 0});
+    editing = false; beginTransition(1); return;
+  }
   showMessage("NO SETTINGS", 0x8790A3, 1500);
 }
 
@@ -423,6 +444,7 @@ static void renderItem(const Item& it, Canvas& c, uint32_t shown, uint32_t& want
     case K_PUSHED: renderPushed(it.p, c, shown, want); currentAppName = it.p->name; break;
     case K_FOLDER: tile(c, it.f->icon.length() ? it.f->icon.c_str() : "folder", upper(it.f->name), 0xFFC400, shown, want); currentAppName = it.f->name; break;
     case K_SETTINGS: tile(c, "gear", "SETTINGS", 0xC9D3DE, shown, want); currentAppName = "Settings"; break;
+    case K_UPDATE: tile(c, "update", "UPDATE " + updateAvailable, 0x2BD96B, shown, want); currentAppName = "Update"; break;
   }
 }
 
@@ -514,7 +536,7 @@ void displayLoop() {
     else {
       int i = indexOf(cyc, idleKey);
       if (i < 0) { i = 0; idleKey = cyc[0].key; shownAt = now; shown = 0; }
-      uint16_t d = cyc[i].app ? cyc[i].app->duration : cyc[i].p->duration;
+      uint16_t d = cyc[i].app ? cyc[i].app->duration : cyc[i].p ? cyc[i].p->duration : 0;
       uint32_t dur = (d ? d : settings.appSeconds) * 1000UL;
       if (shown > max(dur, wantMs) && !transitionAt) {
         i = (i + 1) % cyc.size(); idleKey = cyc[i].key; beginTransition(1); shown = 0;

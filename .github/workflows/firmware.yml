@@ -22,7 +22,10 @@ jobs:
           key: pio-${{ hashFiles('firmware/**/platformio.ini') }}
       - run: pip install platformio
       - name: Build clock firmware
-        run: pio run -d firmware/clock
+        run: |
+          V="$(cat firmware/clock/VERSION).${{ github.run_number }}"
+          echo "ZP_VERSION=$V" >> "$GITHUB_ENV"
+          PLATFORMIO_BUILD_FLAGS="-DZP_VERSION=\\\"$V\\\"" pio run -d firmware/clock
       - name: Build test firmware
         run: pio run -d firmware/test
       - name: Collect files
@@ -30,6 +33,8 @@ jobs:
           mkdir out
           cp firmware/clock/.pio/build/tc001/firmware.bin out/zeropixel-clock.bin
           cp firmware/test/.pio/build/tc001/firmware.bin out/zeropixel-test-ota.bin
+          echo "{\"version\":\"$ZP_VERSION\",\"bin\":\"zeropixel-clock.bin\",\"size\":$(stat -c%s out/zeropixel-clock.bin)}" > out/zeropixel-clock.json
+          cat out/zeropixel-clock.json
           ls -la out
       - uses: actions/upload-artifact@v4
         with: { name: firmware, path: out }

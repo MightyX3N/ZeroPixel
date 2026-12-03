@@ -46,6 +46,7 @@ void setup() {
   MDNS.addService("http", "tcp", 80);
   webBegin();
   xTaskCreatePinnedToCore(fetchTask, "fetch", 12288, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(updateTask, "update", 12288, nullptr, 1, nullptr, 0);
 }
 
 void loop() {

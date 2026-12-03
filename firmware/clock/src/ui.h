@@ -157,8 +157,16 @@ function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.t
  $('#ss').onclick=()=>{const v=collect($('#sf'));const n=$('#tzs').value;if(n==='custom'){v.tz=$('#tzp').value;v.tzName='custom'}else{v.tz=TZ.find(t=>t[0]===n)[1];v.tzName=n}v.transition=+v.transition;v.rotation=+v.rotation;post('/api/settings',v).then(()=>{toast('Saved');load()})};
  $('#sw').onclick=()=>{const v=collect($('#wf'));if(!v.ssid)return toast('Enter the network name');post('/api/wifi',v);toast('Restarting…')};
  $('#rb').onclick=()=>{if(confirm('Restart the clock?'))post('/api/reboot')}}
-function renderUpdate(){$('#body').innerHTML=`<div class=card><h3>Update the firmware</h3><p class=muted>Running v${esc(S.stats.version)}. Get the newest <span class=mono>zeropixel-clock.bin</span> from the <a style="color:var(--a)" href="https://github.com/MightyX3N/ZeroPixel/releases/tag/firmware-latest" target=_blank>firmware-latest release</a>. Settings and apps are kept.</p>
+async function renderUpdate(){const u=await api('GET','/api/update').catch(()=>({}));
+ $('#body').innerHTML=`<div class=card><h3>Updates from GitHub</h3><p class=muted>Running v${esc(u.current||S.stats.version)} · ${esc(u.status||'')}</p>
+ <div class=form>${field('auto','Install updates automatically','bool',0,u.auto)}
+ <div class=row><button class=btn id=chk>Check now</button>${u.available?`<button class="btn pr" id=ins>Install ${esc(u.available)}</button>`:''}</div>
+ <p class=muted style="margin:0">With automatic updates off, a new version shows up as UPDATE on the clock (also in the idle cycle) and can be installed there from Settings.</p></div></div>
+ <div class=card><h3>Upload a file</h3><p class=muted>Or install <span class=mono>zeropixel-clock.bin</span> from the <a style="color:var(--a)" href="https://github.com/MightyX3N/ZeroPixel/releases/tag/firmware-latest" target=_blank>firmware-latest release</a> yourself. Settings and apps are kept.</p>
  <div class=form><input type=file id=fw accept=.bin><button class="btn pr" id=go style="justify-self:start">Upload</button><progress id=pg max=100 value=0></progress><span class=muted id=res></span></div></div>`;
+ $('[data-k=auto]').onchange=e=>post('/api/settings',{autoUpdate:e.target.checked}).then(()=>toast('Saved'));
+ $('#chk').onclick=()=>post('/api/update/check').then(()=>{toast('Checking…');setTimeout(()=>tab==='update'&&renderUpdate(),5000)});
+ if($('#ins'))$('#ins').onclick=()=>post('/api/update/install').then(()=>toast('Installing — the clock shows the progress and restarts'));
  $('#go').onclick=()=>{const f=$('#fw').files[0];if(!f)return;const x=new XMLHttpRequest(),d=new FormData();d.append('firmware',f);
  x.upload.onprogress=e=>$('#pg').value=e.loaded/e.total*100;x.onload=()=>{$('#res').textContent=x.status===200?'Done — the clock is restarting.':x.responseText;if(x.status===200)setTimeout(()=>location.reload(),9000)};
  x.onerror=()=>$('#res').textContent='Upload failed, try again.';x.open('POST','/update');x.send(d)}}

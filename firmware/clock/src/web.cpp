@@ -42,6 +42,7 @@ static void settingsTo(JsonObject s) {
   s["autoBrightness"] = settings.autoBrightness; s["appSeconds"] = settings.appSeconds; s["autoSwitch"] = settings.autoSwitch;
   s["transition"] = settings.transition; s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
   s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
+  s["autoUpdate"] = settings.autoUpdate;
   // AWTRIX names, for the NAS app's brightness controls
   s["BRI"] = settings.brightness; s["ABRI"] = settings.autoBrightness; s["ATIME"] = settings.appSeconds; s["ATRANS"] = settings.autoSwitch;
 }
@@ -65,6 +66,7 @@ static void applySettings(JsonObjectConst s) {
   if (s["nasUrl"].is<const char*>()) settings.nasUrl = s["nasUrl"].as<const char*>();
   if (!s["rotation"].isNull()) { settings.rotation = constrain(s["rotation"].as<int>(), 0, 3); applyRotation(); }
   if (!s["tempOffset"].isNull()) settings.tempOffset = s["tempOffset"].as<float>();
+  if (!s["autoUpdate"].isNull()) settings.autoUpdate = s["autoUpdate"];
   if (!s["idleSeconds"].isNull()) settings.idleSeconds = constrain(s["idleSeconds"].as<int>(), 5, 3600);
   if (tzChanged) configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com", "time.cloudflare.com");
   saveConfigSoon();
@@ -337,8 +339,14 @@ void webBegin() {
     saveConfigSoon(); ok();
   });
 
-  // firmware update
+  // firmware update: upload a file, or get it from GitHub
   server.on("/update", HTTP_POST, handleUploadDone, handleUploadChunk);
+  server.on("/api/update", HTTP_GET, [] {
+    JsonDocument d; d["current"] = ZP_VERSION; d["available"] = updateAvailable; d["status"] = updateStatus;
+    d["auto"] = settings.autoUpdate; d["installing"] = updateInstalling(); sendJson(d);
+  });
+  server.on("/api/update/check", HTTP_POST, [] { requestUpdateCheck(); ok(); });
+  server.on("/api/update/install", HTTP_POST, [] { requestUpdateInstall(); ok(); });
 
   server.onNotFound([] {
     if (server.method() == HTTP_OPTIONS) {
