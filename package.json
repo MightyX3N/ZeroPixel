@@ -1,0 +1,12 @@
+{
+  "name": "zeropixel",
+  "version": "1.0.0",
+  "description": "Manager for the Ulanzi TC001 pixel clock (AWTRIX 3): accurate clock, custom apps, icon editor, notifications.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": { "start": "node src/server.js" },
+  "engines": { "node": ">=20" },
+  "author": "MightyX3N",
+  "license": "MIT",
+  "dependencies": { "jpeg-js": "^0.4.4" }
+}

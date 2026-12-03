@@ -1,0 +1,11 @@
+services:
+  zeropixel:
+    image: ghcr.io/mightyx3n/zeropixel:latest
+    container_name: zeropixel
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      - TZ=Europe/Copenhagen
+    volumes:
+      - ./data:/data
