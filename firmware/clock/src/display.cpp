@@ -441,13 +441,20 @@ static void tile(Canvas& c, const char* icon, const String& text, uint32_t color
   c.icon(findIcon(icon));
 }
 
+// Settings pages are always laid out horizontally (along the long side), also when the clock stands up.
+static void horizontalCanvas(Canvas& c) {
+  c.w = MW; c.h = MH;
+  c.raw = settings.rotation == 1 || settings.rotation == 2;  // standing: draw along the LEDs as they are
+}
+
 static void drawMenuItem(Canvas& c, MItem& it, uint32_t shown, uint32_t& want) {
   const uint32_t ACCENT = 0x3EE0A1;
   String val = it.value ? it.value() : "";
+  bool tall = c.h > c.w;
   if (editing) {  // the value, with blinking markers and a bar for numbers
     Paint p; p.a = ACCENT;
     bool blinkOn = (millis() / 400) % 2;
-    if (vertical()) {
+    if (tall) {
       c.icon(findIcon(it.icon), 0, 0);
       drawTextCenter(c, val, 12, p);
       if (blinkOn) { c.set(3, 10, ACCENT); c.set(4, 10, ACCENT); c.set(3, 18, ACCENT); c.set(4, 18, ACCENT); }
@@ -462,7 +469,7 @@ static void drawMenuItem(Canvas& c, MItem& it, uint32_t shown, uint32_t& want) {
   }
   Paint pl; pl.a = 0xFFFFFF;
   Paint pv; pv.a = val == "OFF" ? 0xFF4D5E : ACCENT;
-  if (vertical()) {
+  if (tall) {
     vText(c, findIcon(it.icon), it.label, pl, shown, want);
     if (val.length()) { c.rect(0, 25, 8, 7, 0); drawTextCenter(c, val, 26, pv); }
     return;
@@ -508,10 +515,10 @@ void displayLoop() {
     push(c); return;
   }
   if (messageUntil && (int32_t)(millis() - messageUntil) < 0) {
-    Paint p; p.a = messageColor; uint32_t want = 0;
+    Paint p; p.a = messageColor;
+    horizontalCanvas(c);
     int tw = textWidth(message);
-    if (vertical()) vText(c, nullptr, message, p, millis() - messageAt, want);
-    else if (tw <= MW) drawTextCenter(c, message, 1, p);
+    if (tw <= MW) drawTextCenter(c, message, 1, p);
     else drawText(c, message, MW - (int)((millis() - messageAt) / 55) % (MW + tw + 4), 1, p);
     push(c); return;
   }
@@ -568,6 +575,7 @@ void displayLoop() {
     if (items.empty()) menus.pop_back();
     else {
       m.sel = constrain(m.sel, 0, (int)items.size() - 1);
+      horizontalCanvas(c);
       drawMenuItem(c, items[m.sel], shown, want);
       currentAppName = "Menu";
     }
