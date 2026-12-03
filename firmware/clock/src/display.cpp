@@ -1,7 +1,9 @@
-// The screen: app rotation, transitions, notifications, buttons and brightness.
+// The screen and the buttons: home, browsing apps and folders, on-clock menus,
+// the idle cycle, notifications, transitions and brightness.
 #include "zp.h"
 #include <FastLED.h>
 #include <WiFi.h>
+#include <functional>
 
 static CRGB leds[MW * MH];
 uint32_t screenFrame[MW * MH];   // physical, as on the LEDs
@@ -13,15 +15,13 @@ bool screenOn = true;
 std::vector<PushedApp*> pushed;
 static std::vector<Notification*> queue;
 static Notification* active = nullptr;
-static uint32_t activeSince = 0, activeWant = 0;
+static uint32_t activeSince = 0;
 
-// current app in the rotation: "a:<id>" or "p:<name>"
-static String current;
-static uint32_t shownAt = 0, wantMs = 0;
 static Canvas prevFrame;
 static bool lastRaw = false;
 static uint32_t transitionAt = 0;
-static const uint32_t TRANSITION_MS = 350;
+static int transitionDir = 1;
+static const uint32_t TRANSITION_MS = 320;
 
 static String message; static uint32_t messageColor, messageUntil = 0, messageAt = 0;
 static int updatePct = -1;
@@ -41,36 +41,258 @@ void displayBegin() {
 void showMessage(const String& text, uint32_t color, uint32_t ms) { message = text; messageColor = color; messageAt = millis(); messageUntil = millis() + ms; }
 void setUpdateProgress(int pct) { updatePct = pct; }
 
-// ---- rotation ----
-struct Entry { String key; App* app; PushedApp* p; uint16_t dur; };
-static std::vector<Entry> rotation() {
-  std::vector<Entry> out;
-  for (App* a : apps) if (a->enabled && !a->hidden) out.push_back({"a:" + a->id, a, nullptr, a->duration});
+// ================================================================== navigation model
+enum Kind { K_APP, K_PUSHED, K_FOLDER, K_SETTINGS };
+struct Item { Kind kind; App* app; PushedApp* p; Folder* f; String key; };
+
+static String openFolder;          // "" = top level
+static String selKey;              // what is on screen while browsing
+static bool idle = false;          // cycling on its own
+static String idleKey;
+static uint32_t lastInput = 0, shownAt = 0, wantMs = 0;
+
+static std::vector<Item> listItems(const String& folder) {
+  std::vector<Item> out;
+  for (App* a : apps) if (a->enabled && !a->hidden && a->folder == folder) out.push_back({K_APP, a, nullptr, nullptr, "a:" + a->id});
+  if (folder.length()) return out;
   for (PushedApp* p : pushed) {
-    Entry e{"p:" + p->name, nullptr, p, p->duration};
-    if (p->pos >= 0 && p->pos < (int)out.size()) out.insert(out.begin() + p->pos, e); else out.push_back(e);
+    Item it{K_PUSHED, nullptr, p, nullptr, "p:" + p->name};
+    if (p->pos >= 0 && p->pos < (int)out.size()) out.insert(out.begin() + p->pos, it); else out.push_back(it);
+  }
+  for (Folder* f : folders) out.push_back({K_FOLDER, nullptr, nullptr, f, "f:" + f->id});
+  out.push_back({K_SETTINGS, nullptr, nullptr, nullptr, "s:"});
+  return out;
+}
+static std::vector<Item> cycleItems() {
+  std::vector<Item> out;
+  for (App* a : apps) if (a->enabled && !a->hidden && a->inRotation) out.push_back({K_APP, a, nullptr, nullptr, "a:" + a->id});
+  for (PushedApp* p : pushed) {
+    Item it{K_PUSHED, nullptr, p, nullptr, "p:" + p->name};
+    if (p->pos >= 0 && p->pos < (int)out.size()) out.insert(out.begin() + p->pos, it); else out.push_back(it);
   }
   return out;
 }
-static void startTransition(const String& key) {
+static int indexOf(const std::vector<Item>& l, const String& key) {
+  for (size_t i = 0; i < l.size(); i++) if (l[i].key == key) return i;
+  return -1;
+}
+
+static void beginTransition(int dir) {
   memcpy(prevFrame.px, viewFrame, sizeof(viewFrame));
   prevFrame.w = viewW; prevFrame.h = viewH; prevFrame.raw = lastRaw;
   transitionAt = settings.transition ? millis() : 0;
-  current = key; shownAt = millis(); wantMs = 0;
+  transitionDir = dir;
+  shownAt = millis(); wantMs = 0;
 }
-void nextApp(int dir) {
+static void goHome() {
+  openFolder = "";
+  auto l = listItems("");
+  selKey = l.empty() ? "" : l[0].key;
+}
+
+// ================================================================== menus
+struct MItem {
+  String label;
+  String icon;
+  std::function<String()> value;      // shown next to the label (empty = none)
+  std::function<void(int)> change;    // left/right while editing (nullptr = not editable)
+  std::function<void()> ok;           // OK action (submenus, back, info)
+  bool toggle = false;                // OK flips it at once, no edit mode
+  std::function<int()> bar;           // 0..100 bar while editing (optional)
+};
+struct Menu { std::function<std::vector<MItem>()> build; int sel; };
+static std::vector<Menu> menus;
+static bool editing = false;
+
+static MItem backItem() { MItem m; m.label = "BACK"; m.icon = "back"; m.ok = [] { if (!menus.empty()) menus.pop_back(); }; return m; }
+
+static MItem boolItem(const char* label, const char* icon, std::function<bool&()> ref) {
+  MItem m; m.label = label; m.icon = icon; m.toggle = true;
+  m.value = [ref] { return ref() ? String("ON") : String("OFF"); };
+  m.change = [ref](int) { ref() = !ref(); saveConfigSoon(); };
+  return m;
+}
+static MItem choiceItem(const char* label, const char* icon, std::vector<String> names, std::function<int()> get, std::function<void(int)> set) {
+  MItem m; m.label = label; m.icon = icon;
+  m.value = [names, get] { int i = get(); return i >= 0 && i < (int)names.size() ? names[i] : String("?"); };
+  m.change = [names, get, set](int d) { int n = names.size(); set(((get() + d) % n + n) % n); saveConfigSoon(); };
+  return m;
+}
+static MItem numberItem(const char* label, const char* icon, int lo, int hi, int step, const char* unit, std::function<int()> get, std::function<void(int)> set) {
+  MItem m; m.label = label; m.icon = icon;
+  m.value = [get, unit] { return String(get()) + unit; };
+  m.change = [lo, hi, step, get, set](int d) { set(constrain(get() + d * step, lo, hi)); saveConfigSoon(); };
+  m.bar = [lo, hi, get] { return (get() - lo) * 100 / max(1, hi - lo); };
+  return m;
+}
+// settings stored in an app's own JSON config
+static MItem cfgBool(App* a, const char* label, const char* icon, const char* key, bool def) {
+  MItem m; m.label = label; m.icon = icon; m.toggle = true;
+  m.value = [a, key, def] { return (a->cfg[key] | def) ? String("ON") : String("OFF"); };
+  m.change = [a, key, def](int) { a->cfg[key] = !(a->cfg[key] | def); a->lastFetch = 0; saveConfigSoon(); };
+  return m;
+}
+static MItem cfgChoice(App* a, const char* label, const char* icon, const char* key, std::vector<std::pair<String, String>> opts) {
+  MItem m; m.label = label; m.icon = icon;
+  auto idx = [a, key, opts] { String v = a->cfg[key] | ""; for (size_t i = 0; i < opts.size(); i++) if (opts[i].first == v) return (int)i; return 0; };
+  m.value = [opts, idx] { return opts[idx()].second; };
+  m.change = [a, key, opts, idx](int d) { int n = opts.size(); a->cfg[key] = opts[((idx() + d) % n + n) % n].first; a->lastFetch = 0; saveConfigSoon(); };
+  return m;
+}
+
+static const char* typeIcon(App* a) {
+  const String& t = a->type;
+  if (t == "clock") return "clock";
+  if (t == "date") return "calendar";
+  if (t == "weather") return "partly";
+  if (t == "countdown") return "hourglass";
+  if (t == "http") return "globe";
+  if (t == "minecraft") return "block";
+  if (t == "source") return "gamepad";
+  if (t == "candle") return "candle";
+  if (t == "text") return "bell";
+  if (t == "sensor") { String w = a->cfg["which"] | "temp"; return w == "bat" ? "battery" : w == "hum" ? "drop" : "thermo"; }
+  return "gear";
+}
+static String upper(String s) { s.toUpperCase(); return s; }
+
+static std::vector<MItem> appMenu(App* a) {
+  std::vector<MItem> v;
+  const String& t = a->type;
+  if (t == "clock") {
+    v.push_back(cfgChoice(a, "STYLE", "clock", "style", {{"big", "BIG"}, {"classic", "CLASSIC"}, {"seconds", "SEC"}, {"calendar", "CAL"}}));
+    v.push_back(cfgBool(a, "24H", "clock", "h24", true));
+    v.push_back(cfgBool(a, "BLINK", "clock", "blink", true));
+    v.push_back(cfgBool(a, "WEEK", "calendar", "weekday", true));
+  } else if (t == "date") {
+    v.push_back(cfgChoice(a, "FORMAT", "calendar", "format", {{"dmon", "3 DEC"}, {"dm", "03.12"}, {"md", "12/03"}, {"wd", "THU 03"}, {"iso", "ISO"}}));
+    v.push_back(cfgBool(a, "ICON", "calendar", "showIcon", true));
+  } else if (t == "weather") {
+    v.push_back(cfgChoice(a, "UNIT", "thermo", "unit", {{"celsius", "°C"}, {"fahrenheit", "°F"}}));
+  } else if (t == "candle") {
+    v.push_back(cfgChoice(a, "BURN", "candle", "mode", {{"step", "DAILY"}, {"smooth", "SLOW"}}));
+    v.push_back(cfgBool(a, "NUMBER", "candle", "showNumber", true));
+    v.push_back(cfgBool(a, "PINE", "candle", "pine", true));
+  } else if (t == "sensor") {
+    v.push_back(cfgChoice(a, "SHOW", "thermo", "which", {{"temp", "TEMP"}, {"hum", "HUM"}, {"bat", "BATT"}}));
+  } else if (t == "minecraft") {
+    v.push_back(cfgBool(a, "MAX", "block", "showMax", true));
+    v.push_back(cfgBool(a, "HIDE OFF", "block", "hideOffline", false));
+  } else if (t == "source") {
+    v.push_back(cfgBool(a, "MAP", "gamepad", "showMap", false));
+    v.push_back(cfgBool(a, "BOTS", "gamepad", "countBots", false));
+    v.push_back(cfgBool(a, "HIDE OFF", "gamepad", "hideOffline", false));
+  } else if (t == "http") {
+    v.push_back(cfgBool(a, "ROUND", "globe", "round", true));
+  }
+  String id = a->id;
+  MItem cyc; cyc.label = "CYCLE"; cyc.icon = "rotate"; cyc.toggle = true;
+  cyc.value = [id] { for (App* x : apps) if (x->id == id) return x->inRotation ? String("ON") : String("OFF"); return String(""); };
+  cyc.change = [id](int) { for (App* x : apps) if (x->id == id) x->inRotation = !x->inRotation; saveConfigSoon(); };
+  v.push_back(cyc);
+  v.push_back(backItem());
+  return v;
+}
+
+static std::vector<MItem> appsMenu() {
+  std::vector<MItem> v;
+  for (App* a : apps) {
+    String id = a->id;
+    MItem m; m.label = upper(a->name); m.icon = typeIcon(a); m.toggle = true;
+    m.value = [id] { for (App* x : apps) if (x->id == id) return x->enabled ? String("ON") : String("OFF"); return String(""); };
+    m.change = [id](int) { for (App* x : apps) if (x->id == id) { x->enabled = !x->enabled; x->lastFetch = 0; } saveConfigSoon(); };
+    v.push_back(m);
+  }
+  v.push_back(backItem());
+  return v;
+}
+
+static std::vector<MItem> settingsMenu() {
+  std::vector<MItem> v;
+  MItem bri = numberItem("BRIGHT", "sun", 2, 255, 13, "", [] { return (int)settings.brightness; }, [](int x) { settings.brightness = x; });
+  bri.value = [] { return String(settings.brightness * 100 / 255) + "%"; };
+  v.push_back(bri);
+  v.push_back(boolItem("AUTO", "partly", []() -> bool& { return settings.autoBrightness; }));
+  v.push_back(choiceItem("TURN", "rotate", {"HORIZ", "VERT L", "VERT R", "FLIP"}, [] { return (int)settings.rotation; },
+                         [](int x) { settings.rotation = x; applyRotation(); }));
+  v.push_back(choiceItem("EFFECT", "play", {"NONE", "SLIDE", "FADE"}, [] { return (int)settings.transition; }, [](int x) { settings.transition = x; }));
+  v.push_back(boolItem("SOUND", "music", []() -> bool& { return settings.sound; }));
+  v.push_back(boolItem("CYCLE", "rotate", []() -> bool& { return settings.autoSwitch; }));
+  v.push_back(numberItem("IDLE", "hourglass", 10, 600, 10, "S", [] { return (int)settings.idleSeconds; }, [](int x) { settings.idleSeconds = x; }));
+  v.push_back(numberItem("EACH", "hourglass", 3, 60, 1, "S", [] { return (int)settings.appSeconds; }, [](int x) { settings.appSeconds = x; }));
+  MItem am; am.label = "APPS"; am.icon = "folder"; am.ok = [] { menus.push_back({appsMenu, 0}); };
+  v.push_back(am);
+  MItem info; info.label = "INFO"; info.icon = "globe";
+  info.ok = [] { showMessage(WiFi.localIP().toString() + "  V" ZP_VERSION, 0x3EE0A1, 9000); };
+  v.push_back(info);
+  v.push_back(backItem());
+  return v;
+}
+
+static void openItem(const Item& it) {
+  if (it.kind == K_FOLDER) { openFolder = it.f->id; auto l = listItems(openFolder); selKey = l.empty() ? "" : l[0].key; beginTransition(1); return; }
+  if (it.kind == K_SETTINGS) { menus.push_back({settingsMenu, 0}); editing = false; beginTransition(1); return; }
+  if (it.kind == K_APP) { App* a = it.app; menus.push_back({[a] { return appMenu(a); }, 0}); editing = false; beginTransition(1); return; }
+  showMessage("NO SETTINGS", 0x8790A3, 1500);
+}
+
+// ================================================================== input
+// ev: 0 left, 1 right, 2 ok, 3 ok held, 4 ok double press
+void buttonEvent(int ev) {
   Lock l;
-  auto r = rotation();
-  if (r.empty()) return;
-  int i = 0;
-  for (size_t k = 0; k < r.size(); k++) if (r[k].key == current) i = k;
-  i = (i + dir + r.size()) % r.size();
-  startTransition(r[i].key);
+  lastInput = millis();
+  if (ev == 4) { showMessage(WiFi.localIP().toString(), 0x3EE0A1, 6000); return; }
+  if (messageUntil && (int32_t)(millis() - messageUntil) < 0) { messageUntil = 0; return; }
+  if (!screenOn) { screenOn = true; return; }
+  if (active) { if (ev >= 2) { delete active; active = nullptr; } return; }
+  if (idle) { idle = false; goHome(); beginTransition(1); return; }
+
+  if (!menus.empty()) {
+    Menu& m = menus.back();
+    auto items = m.build();
+    if (items.empty()) { menus.pop_back(); return; }
+    m.sel = constrain(m.sel, 0, (int)items.size() - 1);
+    MItem& it = items[m.sel];
+    if (editing) {
+      if (ev == 0 && it.change) it.change(-1);
+      else if (ev == 1 && it.change) it.change(1);
+      else if (ev >= 2) editing = false;
+      return;
+    }
+    if (ev == 0 || ev == 1) { m.sel = (m.sel + (ev ? 1 : -1) + items.size()) % items.size(); beginTransition(ev ? 1 : -1); return; }
+    if (ev == 3) { menus.pop_back(); beginTransition(-1); return; }
+    if (ev == 2) {
+      if (it.ok) { size_t depth = menus.size(); it.ok(); if (menus.size() != depth) beginTransition(menus.size() > depth ? 1 : -1); }
+      else if (it.toggle && it.change) it.change(1);
+      else if (it.change) editing = true;
+    }
+    return;
+  }
+
+  auto list = listItems(openFolder);
+  if (list.empty()) { if (openFolder.length()) goHome(); return; }
+  int i = indexOf(list, selKey); if (i < 0) i = 0;
+  if (ev == 0 || ev == 1) { i = (i + (ev ? 1 : -1) + list.size()) % list.size(); selKey = list[i].key; beginTransition(ev ? 1 : -1); return; }
+  if (ev == 2) { openItem(list[i]); return; }
+  if (ev == 3) {
+    if (openFolder.length()) { String f = "f:" + openFolder; openFolder = ""; selKey = f; beginTransition(-1); }
+    else screenOn = false;
+  }
 }
+
+void nextApp(int dir) { buttonEvent(dir > 0 ? 1 : 0); }
+
 bool switchTo(const String& name) {
   Lock l;
-  for (auto& e : rotation()) {
-    if (e.key == name || (e.app && (e.app->id == name || e.app->name == name)) || (e.p && e.p->name == name)) { startTransition(e.key); return true; }
+  std::vector<String> where{""};
+  for (Folder* f : folders) where.push_back(f->id);
+  for (const String& f : where) {
+    for (auto& it : listItems(f)) {
+      if (it.key == name || (it.app && (it.app->id == name || it.app->name == name)) || (it.p && it.p->name == name)) {
+        menus.clear(); editing = false; idle = false; openFolder = f; selKey = it.key; lastInput = millis(); beginTransition(1);
+        return true;
+      }
+    }
   }
   return false;
 }
@@ -86,30 +308,27 @@ void dismissNotification() {
   if (active) { delete active; active = nullptr; }
 }
 
-// ---- buttons ----
-struct Btn { int pin; bool down = false; uint32_t since = 0; bool longFired = false; uint32_t lastUp = 0; int clicks = 0; explicit Btn(int p) : pin(p) {} };
+// ---- buttons: debounce, hold, double press, auto-repeat for left/right while editing ----
+struct Btn { int pin; bool down = false; uint32_t since = 0, lastRepeat = 0, lastUp = 0; bool held = false; int clicks = 0; explicit Btn(int p) : pin(p) {} };
 static Btn bL(PIN_BTN_LEFT), bR(PIN_BTN_RIGHT), bM(PIN_BTN_MIDDLE);
-static void click(int which, int count) {
-  if (which == 1 && count == 2) { showMessage(WiFi.localIP().toString(), 0x3EE0A1, 6000); return; }
-  if (active) { if (which == 1) dismissNotification(); return; }
-  if (!screenOn) { screenOn = true; return; }
-  if (which == 0) nextApp(-1);
-  if (which == 2) nextApp(1);
-}
-static void pollButton(Btn& b, int which) {
+static void pollSide(Btn& b, int ev) {
   bool d = digitalRead(b.pin) == LOW;
   uint32_t now = millis();
-  if (d && !b.down) { b.down = true; b.since = now; b.longFired = false; }
+  if (d && !b.down) { b.down = true; b.since = now; b.lastRepeat = now; if (settings.sound) playRtttl("click"); buttonEvent(ev); }
+  else if (!d && b.down) b.down = false;
+  else if (d && editing && now - b.since > 450 && now - b.lastRepeat > 110) { b.lastRepeat = now; buttonEvent(ev); }
+}
+static void pollMiddle(Btn& b) {
+  bool d = digitalRead(b.pin) == LOW;
+  uint32_t now = millis();
+  if (d && !b.down) { b.down = true; b.since = now; b.held = false; }
   else if (!d && b.down) {
     b.down = false;
-    if (now - b.since > 30 && !b.longFired) { b.clicks++; b.lastUp = now; }
+    if (!b.held && now - b.since > 25) { b.clicks++; b.lastUp = now; }
   }
-  if (d && !b.longFired && now - b.since > 1000) {
-    b.longFired = true; b.clicks = 0;
-    if (which == 1) { screenOn = !screenOn; if (screenOn) showMessage("ON", 0x3EE0A1, 800); }
-  }
-  // single vs double click (only the middle button waits for a second click)
-  if (b.clicks && (which != 1 || b.clicks >= 2 || now - b.lastUp > 300)) { click(which, b.clicks); b.clicks = 0; }
+  if (d && !b.held && now - b.since > 700) { b.held = true; b.clicks = 0; buttonEvent(3); }
+  if (b.clicks >= 2) { b.clicks = 0; buttonEvent(4); }
+  else if (b.clicks == 1 && !b.down && now - b.lastUp > 260) { b.clicks = 0; if (settings.sound) playRtttl("click"); buttonEvent(2); }
 }
 
 // ---- brightness ----
@@ -119,12 +338,11 @@ static uint8_t currentBrightness() {
   ldrRaw = analogRead(PIN_LDR);
   float lvl = ldrRaw / 4095.0f;
   smooth = smooth < 0 ? lvl : smooth * 0.97f + lvl * 0.03f;
-  // the slider sets the ceiling; dark rooms go down to a dim minimum
-  float b = 4 + (settings.brightness - 4) * powf(smooth, 0.6f);
+  float b = 4 + (settings.brightness - 4) * powf(smooth, 0.6f);  // the brightness setting is the ceiling
   return constrain((int)b, 2, 255);
 }
 
-// logical (x, y) -> physical position on the 32x8 matrix for the chosen rotation
+// ---- output ----
 static void toPhysical(int x, int y, int& px, int& py) {
   switch (settings.rotation) {
     case 1: px = y; py = MH - 1 - x; break;            // vertical, turned left
@@ -152,9 +370,66 @@ static void push(const Canvas& c) {
   FastLED.show();
 }
 
+// ---- tiles and menu items ----
+static void tile(Canvas& c, const char* icon, const String& text, uint32_t color, uint32_t shown, uint32_t& want) {
+  Paint p; p.a = color;
+  if (vertical()) { vText(c, findIcon(icon), text, p, shown, want); return; }
+  int tw = textWidth(text);
+  if (tw <= MW - 9) drawTextCenter(c, text, 1, p, 0, 9, MW);
+  else { int cycle = (MW - 9) + tw + 4; drawText(c, text, MW - (int)(shown / 55) % cycle, 1, p); want = cycle * 55 + 300; c.rect(0, 0, 9, MH, 0); }
+  c.icon(findIcon(icon));
+}
+
+static void drawMenuItem(Canvas& c, MItem& it, uint32_t shown, uint32_t& want) {
+  const uint32_t ACCENT = 0x3EE0A1;
+  String val = it.value ? it.value() : "";
+  if (editing) {  // the value, with blinking markers and a bar for numbers
+    Paint p; p.a = ACCENT;
+    bool blinkOn = (millis() / 400) % 2;
+    if (vertical()) {
+      c.icon(findIcon(it.icon), 0, 0);
+      drawTextCenter(c, val, 12, p);
+      if (blinkOn) { c.set(3, 10, ACCENT); c.set(4, 10, ACCENT); c.set(3, 18, ACCENT); c.set(4, 18, ACCENT); }
+      if (it.bar) { int b = it.bar(); for (int i = 0; i < 10; i++) c.hline(2, 30 - i, 4, i < b / 10 ? ACCENT : 0x1A2A24); }
+      return;
+    }
+    c.icon(findIcon(it.icon));
+    drawTextCenter(c, val, it.bar ? 0 : 1, p, 0, 9, MW);
+    if (blinkOn) { c.set(9, 3, ACCENT); c.set(31, 3, ACCENT); }
+    if (it.bar) { c.hline(10, 7, 21, 0x1A2A24); c.hline(10, 7, 21 * it.bar() / 100, ACCENT); }
+    return;
+  }
+  Paint pl; pl.a = 0xFFFFFF;
+  Paint pv; pv.a = val == "OFF" ? 0xFF4D5E : ACCENT;
+  if (vertical()) {
+    vText(c, findIcon(it.icon), it.label, pl, shown, want);
+    if (val.length()) { c.rect(0, 25, 8, 7, 0); drawTextCenter(c, val, 26, pv); }
+    return;
+  }
+  String all = val.length() ? it.label + " " + val : it.label;
+  int tw = textWidth(all);
+  int x;
+  if (tw <= MW - 9) x = 9 + (MW - 9 - tw) / 2;
+  else { int cycle = (MW - 9) + tw + 4; x = MW - (int)(shown / 55) % cycle; want = cycle * 55 + 300; }
+  int lw = drawText(c, it.label, x, 1, pl);
+  if (val.length()) drawText(c, val, x + lw + 4, 1, pv);
+  c.rect(0, 0, 9, MH, 0);
+  c.icon(findIcon(it.icon));
+}
+
+static void renderItem(const Item& it, Canvas& c, uint32_t shown, uint32_t& want) {
+  switch (it.kind) {
+    case K_APP: renderApp(it.app, c, shown, want); currentAppName = it.app->name; break;
+    case K_PUSHED: renderPushed(it.p, c, shown, want); currentAppName = it.p->name; break;
+    case K_FOLDER: tile(c, it.f->icon.length() ? it.f->icon.c_str() : "folder", upper(it.f->name), 0xFFC400, shown, want); currentAppName = it.f->name; break;
+    case K_SETTINGS: tile(c, "gear", "SETTINGS", 0xC9D3DE, shown, want); currentAppName = "Settings"; break;
+  }
+}
+
+// ================================================================== frame
 void displayLoop() {
   static uint32_t lastFrame = 0;
-  pollButton(bL, 0); pollButton(bM, 1); pollButton(bR, 2);
+  pollSide(bL, 0); pollSide(bR, 1); pollMiddle(bM);
   if (millis() - lastFrame < 20) return;
   lastFrame = millis();
   Canvas c; c.clear();
@@ -183,7 +458,7 @@ void displayLoop() {
   // notifications go over everything
   if (!active && !queue.empty()) {
     active = queue.front(); queue.erase(queue.begin());
-    activeSince = millis(); activeWant = 0;
+    activeSince = millis();
     if (active->wakeup && !screenOn) screenOn = true;
     if (active->rtttl.length() && settings.sound) playRtttl(active->rtttl);
   }
@@ -192,74 +467,99 @@ void displayLoop() {
     uint32_t shown = millis() - activeSince, want = 0;
     int x0 = active->hasIcon ? 9 : 0, tw = textWidth(active->text);
     if (vertical()) vText(c, active->hasIcon ? active->icon : nullptr, active->text, p, shown, want, active->progress);
-    else if (tw <= MW - x0) drawTextCenter(c, active->text, 1, p, 0, x0, MW);
     else {
-      int cycle = (MW - x0) + tw + 4;
-      drawText(c, active->text, MW - (int)(shown / 55) % cycle, 1, p);
-      want = cycle * 55 + 300;
-      if (active->hasIcon) c.rect(0, 0, 9, MH, 0);
+      if (tw <= MW - x0) drawTextCenter(c, active->text, 1, p, 0, x0, MW);
+      else {
+        int cycle = (MW - x0) + tw + 4;
+        drawText(c, active->text, MW - (int)(shown / 55) % cycle, 1, p);
+        want = cycle * 55 + 300;
+        if (active->hasIcon) c.rect(0, 0, 9, MH, 0);
+      }
+      if (active->hasIcon) c.icon(active->icon);
+      if (active->progress >= 0) { c.hline(x0, 7, MW - x0, 0x222222); c.hline(x0, 7, (MW - x0) * active->progress / 100, 0x2BD96B); }
     }
-    if (!vertical() && active->hasIcon) c.icon(active->icon);
-    if (!vertical() && active->progress >= 0) { c.hline(x0, 7, MW - x0, 0x222222); c.hline(x0, 7, (MW - x0) * active->progress / 100, 0x2BD96B); }
     push(c);
     if (!active->hold && shown > max(active->durationMs, want)) { delete active; active = nullptr; }
     return;
   }
 
-  // expire pushed apps whose sender stopped updating them
+  // pushed apps expire when their sender stops updating them
   for (size_t i = 0; i < pushed.size();) {
     if (pushed[i]->expires && (int32_t)(millis() - pushed[i]->expires) > 0) { delete pushed[i]; pushed.erase(pushed.begin() + i); }
     else i++;
   }
 
-  auto r = rotation();
-  if (r.empty()) {
-    Paint p; p.a = 0x5B6377;
-    if (vertical()) { drawTextCenter(c, "NO", 10, p); drawTextCenter(c, "APP", 17, p); }
-    else drawTextCenter(c, "NO APPS", 1, p);
-    push(c); return;
+  uint32_t now = millis();
+  // nobody touched it: close menus/folders after a while, then start cycling after the idle delay
+  if (!idle && (menus.size() || openFolder.length()) && now - lastInput > max<uint32_t>(60000, settings.idleSeconds * 1000UL)) {
+    menus.clear(); editing = false; goHome(); beginTransition(-1);
   }
-  int idx = -1;
-  for (size_t k = 0; k < r.size(); k++) if (r[k].key == current) idx = k;
-  if (idx < 0) { idx = 0; current = r[0].key; shownAt = millis(); wantMs = 0; }
-  Entry& e = r[idx];
-  uint32_t dur = (e.dur ? e.dur : settings.appSeconds) * 1000UL;
-  uint32_t shown = millis() - shownAt;
-  if (settings.autoSwitch && r.size() > 1 && shown > max(dur, wantMs) && !transitionAt) {
-    startTransition(r[(idx + 1) % r.size()].key);
-    e = r[(idx + 1) % r.size()];
-    shown = 0;
+  if (!idle && settings.autoSwitch && menus.empty() && !openFolder.length() && now - lastInput > settings.idleSeconds * 1000UL) {
+    if (cycleItems().size() > 1) { idle = true; idleKey = selKey; }
   }
-  uint32_t want = 0;
-  if (e.app) renderApp(e.app, c, shown, want); else renderPushed(e.p, c, shown, want);
+
+  uint32_t shown = now - shownAt, want = 0;
+  if (!menus.empty()) {
+    Menu& m = menus.back();
+    auto items = m.build();
+    if (items.empty()) menus.pop_back();
+    else {
+      m.sel = constrain(m.sel, 0, (int)items.size() - 1);
+      drawMenuItem(c, items[m.sel], shown, want);
+      currentAppName = "Menu";
+    }
+  } else if (idle) {
+    auto cyc = cycleItems();
+    if (cyc.empty()) { idle = false; goHome(); }
+    else {
+      int i = indexOf(cyc, idleKey);
+      if (i < 0) { i = 0; idleKey = cyc[0].key; shownAt = now; shown = 0; }
+      uint16_t d = cyc[i].app ? cyc[i].app->duration : cyc[i].p->duration;
+      uint32_t dur = (d ? d : settings.appSeconds) * 1000UL;
+      if (shown > max(dur, wantMs) && !transitionAt) {
+        i = (i + 1) % cyc.size(); idleKey = cyc[i].key; beginTransition(1); shown = 0;
+      }
+      renderItem(cyc[i], c, shown, want);
+    }
+  }
+  if (menus.empty() && !idle) {
+    auto list = listItems(openFolder);
+    if (list.empty()) {
+      if (openFolder.length()) goHome();
+      Paint p; p.a = 0x5B6377;
+      if (vertical()) { drawTextCenter(c, "NO", 10, p); drawTextCenter(c, "APP", 17, p); } else drawTextCenter(c, "NO APPS", 1, p);
+    } else {
+      int i = indexOf(list, selKey);
+      if (i < 0) { i = 0; selKey = list[0].key; }
+      renderItem(list[i], c, shown, want);
+      if (openFolder.length()) { if (vertical()) c.hline(0, c.h - 1, 2, 0xFFC400); else c.set(MW - 1, 0, 0xFFC400); }  // inside a folder
+    }
+  }
   wantMs = want;
-  currentAppName = e.app ? e.app->name : e.p->name;
 
   if (transitionAt) {
     uint32_t t = millis() - transitionAt;
     if (t >= TRANSITION_MS) transitionAt = 0;
-    else {
+    else if (prevFrame.w == c.w && prevFrame.raw == c.raw) {
       float f = t / (float)TRANSITION_MS;
       f = f * f * (3 - 2 * f);
-      Canvas out; out.clear(); out.raw = c.raw;
-      bool same = prevFrame.w == c.w && prevFrame.raw == c.raw;
-      if (!same) { /* rotation changed or a raw frame: no transition */ }
-      else if (settings.transition == 2) {
+      Canvas out; out.clear(); out.raw = c.raw; out.w = c.w; out.h = c.h;
+      if (settings.transition == 2) {
         for (int i = 0; i < MW * MH; i++) out.px[i] = mixColor(prevFrame.px[i], c.px[i], f);
-      } else if (c.w >= c.h || c.raw) {
+      } else if (c.w >= c.h) {
         int off = (int)(f * c.w);
         for (int y = 0; y < c.h; y++) for (int x = 0; x < c.w; x++) {
-          int sx = x + off;
-          out.px[y * c.w + x] = sx < c.w ? prevFrame.px[y * c.w + sx] : c.px[y * c.w + sx - c.w];
+          if (transitionDir > 0) { int sx = x + off; out.px[y * c.w + x] = sx < c.w ? prevFrame.px[y * c.w + sx] : c.px[y * c.w + sx - c.w]; }
+          else { int sx = x - off; out.px[y * c.w + x] = sx >= 0 ? prevFrame.px[y * c.w + sx] : c.px[y * c.w + sx + c.w]; }
         }
-      } else {  // vertical: slide up
+      } else {  // vertical: slide up / down
         int off = (int)(f * c.h);
         for (int y = 0; y < c.h; y++) for (int x = 0; x < c.w; x++) {
-          int sy = y + off;
-          out.px[y * c.w + x] = sy < c.h ? prevFrame.px[sy * c.w + x] : c.px[(sy - c.h) * c.w + x];
+          if (transitionDir > 0) { int sy = y + off; out.px[y * c.w + x] = sy < c.h ? prevFrame.px[sy * c.w + x] : c.px[(sy - c.h) * c.w + x]; }
+          else { int sy = y - off; out.px[y * c.w + x] = sy >= 0 ? prevFrame.px[sy * c.w + x] : c.px[(sy + c.h) * c.w + x]; }
         }
       }
-      if (same) { push(out); return; }
+      push(out); return;
     }
   }
   push(c);

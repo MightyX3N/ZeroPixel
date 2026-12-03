@@ -135,6 +135,14 @@ const ICON_SRC = {
   block: [{ g: 0x5cb83c, G: 0x3f8f2a, n: 0x8b5a2b, N: 0x6b4220 }, 'gggggggg', 'gGgggGgg', 'ngnnngnn', 'nnnnnnnn', 'nNnnnnNn', 'nnnnnnnn', 'nnNnnnnn', 'nnnnnnnn'],
   globe: [{ b: 0x2f7dff, g: 0x2bd96b }, '..bbbb..', '.bggbbb.', 'bggggbbb', 'bbgggbgb', 'bbbggggb', 'bbbbggbb', '.bbbggb.', '..bbbb..'],
   hourglass: [{ o: 0xff9f1c, y: 0xffe08a }, 'oooooooo', '.o....o.', '..oyyo..', '...oo...', '...oo...', '..o..o..', '.oyyyyo.', 'oooooooo'],
+  gear: [{ g: 0x9aa5b1 }, '...gg...', '.gggggg.', '.gg..gg.', 'ggg..ggg', 'ggg..ggg', '.gg..gg.', '.gggggg.', '...gg...'],
+  folder: [{ y: 0xffc400, Y: 0xd89a00 }, '........', 'YYY.....', 'YYYYYYYY', 'yyyyyyyy', 'yyyyyyyy', 'yyyyyyyy', 'yyyyyyyy', '........'],
+  back: [{ w: 0xe8eef5 }, '........', '..w.....', '.ww.....', 'wwwwwwww', '.ww.....', '..w.....', '........', '........'],
+  rotate: [{ c: 0x22d3ee }, '..ccc...', '.c...c..', 'c.....c.', 'c....ccc', 'c.....c.', '.c......', '..ccc...', '........'],
+  battery: [{ w: 0xe8eef5, g: 0x2bd96b }, '........', '........', 'wwwwwww.', 'wgggggww', 'wgggggww', 'wwwwwww.', '........', '........'],
+  thermo: [{ w: 0xe8eef5, r: 0xff3b30 }, '...w....', '..w.w...', '..wrw...', '..wrw...', '..wrw...', '.wrrrw..', '.wrrrw..', '..www...'],
+  drop: [{ b: 0x3d9bff, B: 0x9cd0ff }, '...b....', '...b....', '..bbb...', '.bbbbb..', '.bBbbb..', '.bBbbb..', '..bbb...', '........'],
+  candle: [{ y: 0xffd24a, o: 0xff8000, k: 0x302018, w: 0xf2eee4, r: 0xd01818, g: 0x1e7a32 }, '...y....', '...o....', '...k....', '..wwr...', '..wrw...', '..rww...', '..wwr...', 'gggggggg'],
 };
 export const DEFAULT_ICONS = Object.fromEntries(Object.entries(ICON_SRC).map(([name, [pal, ...rows]]) => [
   name, rows.flatMap(r => [...r].map(ch => (ch === '.' ? -1 : pal[ch] ?? -1))),

@@ -96,12 +96,17 @@ $('#pwr').onclick=()=>post('/api/power',{power:!S.stats.matrix}).then(load);
 let bt;$('#bri').oninput=e=>{clearTimeout(bt);bt=setTimeout(()=>post('/api/settings',{brightness:+e.target.value}),150)};
 $$('.tabs a').forEach(a=>a.onclick=()=>{tab=a.dataset.t;$$('.tabs a').forEach(x=>x.classList.toggle('on',x===a));({apps:renderApps,notify:renderNotify,settings:renderSettings,update:renderUpdate})[tab]()});
 function renderApps(){const b=$('#body');
- b.innerHTML=`<div class=row style="margin-bottom:10px"><span class=muted>Apps rotate in this order. Apps sent by the NAS or other tools are listed below them.</span><span class=sp></span><button class="btn pr" id=add>+ Add app</button></div>`+
+ b.innerHTML=`<div class=row style="margin-bottom:10px"><span class=muted>The first app is home. Left/right on the clock browse apps in this order, OK opens an app's settings, and after a while without presses it cycles through the apps marked for the cycle.</span><span class=sp></span><button class=btn id=addf>+ Folder</button><button class="btn pr" id=add>+ Add app</button></div>`+
  S.apps.map((a,i)=>`<div class="app ${a.enabled?'':'off'}"><div class=ord><button data-up=${i}>&#9650;</button><button data-dn=${i}>&#9660;</button></div>
- <div><b>${esc(a.name)}</b><span class="${a.error?'err':''}">${esc((TYPES[a.type]||[a.type])[0])}${a.error?' · '+esc(a.error):a.hidden?' · hidden (nothing to show)':a.text?' · '+esc(a.text):''}</span></div>
+ <div><b>${esc(a.name)}</b><span class="${a.error?'err':''}">${esc((TYPES[a.type]||[a.type])[0])}${a.folder?' · in '+esc((S.folders.find(f=>f.id===a.folder)||{}).name||'folder'):''}${a.inRotation===false?' · not in cycle':''}${a.error?' · '+esc(a.error):a.hidden?' · hidden (nothing to show)':a.text?' · '+esc(a.text):''}</span></div>
  <div class=row><button class="btn sm" data-show="${a.id}">Show</button><button class="btn sm" data-ed=${i}>Edit</button><button class="btn sm dn" data-del=${i}>&#10005;</button><label class=sw><input type=checkbox data-tg=${i} ${a.enabled?'checked':''}><i></i></label></div></div>`).join('')+
+ (S.folders.length?`<div class=card style="margin-bottom:8px"><h3>Folders</h3>${S.folders.map(f=>`<div class=row style="margin:4px 0"><canvas data-i="${esc(f.icon||'folder')}" style="width:16px;height:16px;image-rendering:pixelated"></canvas><b>${esc(f.name)}</b><span class=muted>${S.apps.filter(a=>a.folder===f.id).length} apps</span><span class=sp></span><button class="btn sm" data-rf="${f.id}">Rename</button><button class="btn sm dn" data-df="${f.id}">&#10005;</button></div>`).join('')}</div>`:'')+
  (S.pushed.length?`<div class=card><h3>Sent by other tools</h3>${S.pushed.map(p=>`<div class=row style="margin:4px 0"><span class=mono>${esc(p.name)}</span><span class=muted>${p.frame?'picture':esc(p.text)}</span><span class=sp></span><button class="btn sm" data-sp="${esc(p.name)}">Show</button></div>`).join('')}</div>`:'');
  $('#add').onclick=gallery;
+ $$('canvas[data-i]',b).forEach(c=>icon(c,ICONS[c.dataset.i]));
+ $('#addf').onclick=()=>{const n=prompt('Folder name');if(n)api('POST','/api/folders/save',{name:n}).then(load)};
+ $$('[data-rf]').forEach(x=>x.onclick=()=>{const n=prompt('New name');if(n)api('POST','/api/folders/save',{id:x.dataset.rf,name:n}).then(load)});
+ $$('[data-df]').forEach(x=>x.onclick=()=>{if(confirm('Delete this folder? Its apps move back to the top level.'))api('POST','/api/folders/delete',{id:x.dataset.df}).then(load)});
  const order=ids=>api('POST','/api/apps/order',{ids}).then(load);
  $$('[data-up]').forEach(x=>x.onclick=()=>{const i=+x.dataset.up;if(!i)return;const ids=S.apps.map(a=>a.id);[ids[i-1],ids[i]]=[ids[i],ids[i-1]];order(ids)});
  $$('[data-dn]').forEach(x=>x.onclick=()=>{const i=+x.dataset.dn,ids=S.apps.map(a=>a.id);if(i>=ids.length-1)return;[ids[i+1],ids[i]]=[ids[i],ids[i+1]];order(ids)});
@@ -115,11 +120,13 @@ function gallery(){modal(`<div class=row><h3 style="margin:0">Add an app</h3><sp
 function editor(type,app){const [n,,fields]=TYPES[type]||[type,'',[]],c=app?app.cfg:{};
  modal(`<div class=row><h3 style="margin:0">${app?'Edit':'Add'} · ${n}</h3><span class=sp></span><button class="btn sm" data-x>&#10005;</button></div>
  <div class=form id=ef style="margin-top:12px"><div class=two><div class=f><label>Name</label><input type=text id=an value="${esc(app?app.name:n)}"></div><div class=f><label>Seconds on screen (0 = default)</label><input type=number id=ad value="${app?app.duration:0}"></div></div>
+ <div class=two><div class=f><label>Folder</label><select id=afo><option value="">None (top level)</option>${S.folders.map(f=>`<option value="${f.id}" ${app&&app.folder===f.id?'selected':''}>${esc(f.name)}</option>`).join('')}</select></div>
+ <div class=fi><label>In the idle cycle</label><label class=sw><input type=checkbox id=acy ${!app||app.inRotation!==false?'checked':''}><i></i></label></div></div>
  ${fields.map(([k,l,t,o])=>field(k,l,t,o,c[k]??({h24:true,blink:true,weekday:true,showIcon:true,round:true,showMax:true,port:type==='source'?27015:25565,every:60,color:'#ffffff',color2:'#3d9bff',accent:'#ff3b30',style:'big',unit:'celsius',template:'{value}',lat:55.68,lon:12.57,start:'12-01',days:24,mode:'step',showNumber:true,pine:true,body:'#f2eee4',marks:'#d01818'})[k])).join('')}
  <div class=row><span class=sp></span><button class=btn data-x>Cancel</button><button class="btn pr" id=sv>${app?'Save':'Add'}</button></div></div>`);
  const ef=$('#ef');wire(ef);
  const show=()=>{const v=collect(ef);const g=$('[data-f=color2]',ef);if(g)g.style.display=v.colorMode==='gradient'?'':'none'};ef.oninput=show;show();
- $('#sv').onclick=()=>api('POST','/api/apps/save',{id:app?.id,type,name:$('#an').value,duration:+$('#ad').value||0,cfg:collect(ef)}).then(()=>{close();toast('Saved');load()}).catch(e=>toast(e.message))}
+ $('#sv').onclick=()=>api('POST','/api/apps/save',{id:app?.id,type,name:$('#an').value,duration:+$('#ad').value||0,folder:$('#afo').value,inRotation:$('#acy').checked,cfg:collect(ef)}).then(()=>{close();toast('Saved');load()}).catch(e=>toast(e.message))}
 function renderNotify(){$('#body').innerHTML=`<div class=card><div class=form id=nf>${field('text','Message','text',0,'Hello!')}${field('icon','Icon','icon',0,'bell')}
  <div class=two>${field('color','Colour','color',0,'#ffffff')}${field('duration','Seconds','number',0,6)}</div>
  <div class=two>${field('sound','Sound','select',[['','None'],['beep','Beep'],['chime','Chime'],['rise','Rise'],['alert','Alert']],'')}<div></div></div>
@@ -136,7 +143,8 @@ function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.t
  ${field('rotation','Orientation','select',[[0,'Horizontal'],[1,'Vertical (turned left)'],[2,'Vertical (turned right)'],[3,'Upside down']],s.rotation)}
  ${field('transition','Transition','select',[[0,'None'],[1,'Slide'],[2,'Fade']],s.transition)}
  ${field('tempOffset','Temperature correction (°, the case warms the sensor)','number',0,s.tempOffset)}
- ${field('autoSwitch','Switch apps automatically','bool',0,s.autoSwitch)}
+ ${field('autoSwitch','Cycle through apps when idle','bool',0,s.autoSwitch)}
+ ${field('idleSeconds','Start cycling after (seconds without a button press)','number',0,s.idleSeconds)}
  ${field('autoBrightness','Automatic brightness (slider sets the maximum)','bool',0,s.autoBrightness)}
  ${field('sound','Sounds','bool',0,s.sound)}
  ${field('nasUrl','ZeroPixel on the NAS (address, for the button at the top)','text',0,s.nasUrl)}
@@ -144,7 +152,7 @@ function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.t
  <div class=card><h3>Wi-Fi</h3><div class=form id=wf><p class=muted style="margin:0">Connected to <b>${esc(s.ssid||'—')}</b>. The clock restarts after saving.</p>
  ${field('ssid','Network name','text',0,'')}${field('pass','Password','password',0,'')}<div class=row><button class="btn pr" id=sw>Save Wi-Fi</button></div></div>
  <h3 style="margin-top:22px">Device</h3><div class=row><button class=btn id=rb>Restart clock</button></div>
- <p class=muted>Buttons: left/right switch apps · middle dismisses a notification · double-press middle shows the IP · hold middle turns the screen off/on.</p></div></div>`;
+ <p class=muted>Buttons: left/right browse apps · OK opens an app's settings, a folder or Settings · hold OK goes back (on home it turns the screen off) · double-press OK shows the IP.</p></div></div>`;
  $('#tzs').onchange=e=>$('#tzc').style.display=e.target.value==='custom'?'':'none';
  $('#ss').onclick=()=>{const v=collect($('#sf'));const n=$('#tzs').value;if(n==='custom'){v.tz=$('#tzp').value;v.tzName='custom'}else{v.tz=TZ.find(t=>t[0]===n)[1];v.tzName=n}v.transition=+v.transition;v.rotation=+v.rotation;post('/api/settings',v).then(()=>{toast('Saved');load()})};
  $('#sw').onclick=()=>{const v=collect($('#wf'));if(!v.ssid)return toast('Enter the network name');post('/api/wifi',v);toast('Restarting…')};

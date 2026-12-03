@@ -41,7 +41,7 @@ static void settingsTo(JsonObject s) {
   s["tz"] = settings.tz; s["tzName"] = settings.tzName; s["brightness"] = settings.brightness;
   s["autoBrightness"] = settings.autoBrightness; s["appSeconds"] = settings.appSeconds; s["autoSwitch"] = settings.autoSwitch;
   s["transition"] = settings.transition; s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
-  s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset;
+  s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
   // AWTRIX names, for the NAS app's brightness controls
   s["BRI"] = settings.brightness; s["ABRI"] = settings.autoBrightness; s["ATIME"] = settings.appSeconds; s["ATRANS"] = settings.autoSwitch;
 }
@@ -65,6 +65,7 @@ static void applySettings(JsonObjectConst s) {
   if (s["nasUrl"].is<const char*>()) settings.nasUrl = s["nasUrl"].as<const char*>();
   if (!s["rotation"].isNull()) { settings.rotation = constrain(s["rotation"].as<int>(), 0, 3); applyRotation(); }
   if (!s["tempOffset"].isNull()) settings.tempOffset = s["tempOffset"].as<float>();
+  if (!s["idleSeconds"].isNull()) settings.idleSeconds = constrain(s["idleSeconds"].as<int>(), 5, 3600);
   if (tzChanged) configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com", "time.cloudflare.com");
   saveConfigSoon();
 }
@@ -167,6 +168,8 @@ void webBegin() {
     settingsTo(d["settings"].to<JsonObject>());
     JsonArray a = d["apps"].to<JsonArray>();
     for (App* x : apps) appToJson(x, a.add<JsonObject>(), true);
+    JsonArray fo = d["folders"].to<JsonArray>();
+    for (Folder* f : folders) { JsonObject o = fo.add<JsonObject>(); o["id"] = f->id; o["name"] = f->name; o["icon"] = f->icon; }
     JsonArray p = d["pushed"].to<JsonArray>();
     for (PushedApp* x : pushed) { JsonObject o = p.add<JsonObject>(); o["name"] = x->name; o["frame"] = x->frame; o["text"] = x->text; }
     sendJson(d);
@@ -221,6 +224,8 @@ void webBegin() {
       if (d["name"].is<const char*>()) a->name = d["name"].as<const char*>();
       if (!d["enabled"].isNull()) a->enabled = d["enabled"];
       if (!d["duration"].isNull()) a->duration = d["duration"].as<int>();
+      if (!d["inRotation"].isNull()) a->inRotation = d["inRotation"];
+      if (d["folder"].is<const char*>()) a->folder = d["folder"].as<const char*>();
       for (JsonPairConst kv : d["cfg"].as<JsonObjectConst>()) a->cfg[kv.key()] = kv.value();
     }
     a->lastFetch = 0; a->fetchedOnce = false; a->hidden = false; a->error = ""; a->iconName = ""; a->color = 0;
@@ -241,6 +246,28 @@ void webBegin() {
       for (App* a : apps) if (a->id == id.as<String>()) sorted.push_back(a);
     for (App* a : apps) if (std::find(sorted.begin(), sorted.end(), a) == sorted.end()) sorted.push_back(a);
     apps = sorted;
+    saveConfigSoon(); ok();
+  });
+
+  // folders
+  server.on("/api/folders/save", HTTP_POST, [] {
+    JsonDocument d; if (!body(d)) return fail(400, "Invalid JSON");
+    Lock l;
+    String id = d["id"] | "";
+    Folder* f = nullptr;
+    for (Folder* x : folders) if (x->id == id) f = x;
+    if (!f) { f = new Folder{newId(), "Folder", "folder"}; folders.push_back(f); }
+    if (d["name"].is<const char*>()) f->name = d["name"].as<const char*>();
+    if (d["icon"].is<const char*>()) f->icon = d["icon"].as<const char*>();
+    saveConfigSoon();
+    JsonDocument r; r["id"] = f->id; sendJson(r);
+  });
+  server.on("/api/folders/delete", HTTP_POST, [] {
+    JsonDocument d; body(d);
+    Lock l;
+    String id = d["id"] | "";
+    for (App* a : apps) if (a->folder == id) a->folder = "";  // its apps move back to the top level
+    for (size_t i = 0; i < folders.size(); i++) if (folders[i]->id == id) { delete folders[i]; folders.erase(folders.begin() + i); break; }
     saveConfigSoon(); ok();
   });
 

@@ -247,7 +247,7 @@ void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
     else if (!hasSensor) s = "N/A";
     else if (w == "hum") s = String((int)roundf(sensorHum)) + "%";
     else s = String((int)roundf(sensorTemp + settings.tempOffset)) + "°";
-    return iconText(c, nullptr, s, p, shownMs, wantMs);
+    return iconText(c, findIcon(w == "bat" ? "battery" : w == "hum" ? "drop" : "thermo"), s, p, shownMs, wantMs);
   }
   // fetched apps: weather, http, minecraft, source
   Paint p; p.a = a->color ? a->color : parseColor(k["color"], 0xFFFFFF);

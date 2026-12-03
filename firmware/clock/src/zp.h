@@ -75,7 +75,8 @@ struct Settings {
   uint8_t brightness = 60;
   bool autoBrightness = true;
   uint16_t appSeconds = 8;
-  bool autoSwitch = true;
+  bool autoSwitch = true;   // cycle through apps when nobody has pressed a button for a while
+  uint16_t idleSeconds = 30;
   uint8_t transition = 1;  // 0 none, 1 slide, 2 fade
   bool sound = true;
   String nasUrl;
@@ -89,6 +90,8 @@ extern Settings settings;
 struct App {
   String id, type, name;
   bool enabled = true;
+  bool inRotation = true; // shown when the clock cycles on its own
+  String folder;          // folder id, "" = top level
   uint16_t duration = 0;  // 0 = default
   JsonDocument cfg;       // the app's own settings
   // runtime (written by the fetch task, read by the display)
@@ -101,6 +104,9 @@ struct App {
   bool fetchedOnce = false;
 };
 extern std::vector<App*> apps;
+
+struct Folder { String id, name, icon; };
+extern std::vector<Folder*> folders;
 
 // apps pushed through the API (by the NAS or anything else)
 struct PushedApp {
@@ -166,6 +172,7 @@ void displayLoop();
 void notify(Notification* n);
 void dismissNotification();
 void nextApp(int dir);
+void buttonEvent(int ev);  // 0 left, 1 right, 2 ok, 3 ok held, 4 ok double
 bool switchTo(const String& name);
 void showMessage(const String& text, uint32_t color, uint32_t ms = 4000);
 void setUpdateProgress(int pct);

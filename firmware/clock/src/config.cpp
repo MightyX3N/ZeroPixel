@@ -12,6 +12,8 @@ void applyRotation() {
   LW = v ? MH : MW; LH = v ? MW : MH;
 }
 std::vector<App*> apps;
+std::vector<Folder*> folders;
+static bool seeded = false;
 
 static bool useFs = false;
 static uint32_t saveAt = 0;
@@ -39,6 +41,7 @@ const char* defaultAppConfig(const String& t) {
 
 void appToJson(App* a, JsonObject o, bool runtime) {
   o["id"] = a->id; o["type"] = a->type; o["name"] = a->name; o["enabled"] = a->enabled; o["duration"] = a->duration;
+  o["inRotation"] = a->inRotation; o["folder"] = a->folder;
   o["cfg"] = a->cfg.as<JsonObjectConst>();
   if (runtime) {
     o["text"] = a->text; o["hidden"] = a->hidden;
@@ -53,6 +56,8 @@ App* appFromJson(JsonObjectConst o) {
   a->name = o["name"] | a->type.c_str();
   a->enabled = o["enabled"] | true;
   a->duration = o["duration"] | 0;
+  a->inRotation = o["inRotation"] | true;
+  a->folder = o["folder"] | "";
   deserializeJson(a->cfg, defaultAppConfig(a->type));
   for (JsonPairConst kv : o["cfg"].as<JsonObjectConst>()) a->cfg[kv.key()] = kv.value();
   return a;
@@ -65,7 +70,10 @@ static void toJson(JsonDocument& d) {
   s["autoBrightness"] = settings.autoBrightness; s["appSeconds"] = settings.appSeconds;
   s["autoSwitch"] = settings.autoSwitch; s["transition"] = settings.transition;
   s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
-  s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset;
+  s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
+  d["seeded"] = seeded;
+  JsonArray fa = d["folders"].to<JsonArray>();
+  for (Folder* f : folders) { JsonObject o = fa.add<JsonObject>(); o["id"] = f->id; o["name"] = f->name; o["icon"] = f->icon; }
   JsonArray arr = d["apps"].to<JsonArray>();
   for (App* a : apps) appToJson(a, arr.add<JsonObject>(), false);
   JsonObject ic = d["icons"].to<JsonObject>();
@@ -86,6 +94,11 @@ static void fromJson(JsonDocument& d) {
   settings.nasUrl = s["nasUrl"] | "";
   settings.rotation = s["rotation"] | 0;
   settings.tempOffset = s["tempOffset"] | 0.0f;
+  settings.idleSeconds = s["idleSeconds"] | 30;
+  seeded = d["seeded"] | false;
+  for (Folder* f : folders) delete f;
+  folders.clear();
+  for (JsonObjectConst o : d["folders"].as<JsonArrayConst>()) folders.push_back(new Folder{o["id"] | "", o["name"] | "Folder", o["icon"] | "folder"});
   for (App* a : apps) delete a;
   apps.clear();
   for (JsonObjectConst o : d["apps"].as<JsonArrayConst>()) apps.push_back(appFromJson(o));
@@ -97,13 +110,30 @@ static void fromJson(JsonDocument& d) {
   }
 }
 
+static App* addApp(const char* type, const char* name, bool enabled, const char* which = nullptr) {
+  App* a = new App();
+  a->id = newId(); a->type = type; a->name = name; a->enabled = enabled;
+  deserializeJson(a->cfg, defaultAppConfig(type));
+  if (which) a->cfg["which"] = which;
+  apps.push_back(a);
+  return a;
+}
 static void defaults() {
-  for (const char* t : {"clock", "date"}) {
-    App* a = new App();
-    a->id = newId(); a->type = t; a->name = String(t) == "clock" ? "Clock" : "Date";
-    deserializeJson(a->cfg, defaultAppConfig(t));
-    apps.push_back(a);
-  }
+  addApp("clock", "Clock", true);
+  addApp("date", "Date", true);
+}
+// apps that come with the clock, switched off until turned on in Settings > Apps
+static void seed() {
+  auto has = [](const char* type, const char* which) {
+    for (App* a : apps) if (a->type == type && (!which || String(a->cfg["which"] | "") == which)) return true;
+    return false;
+  };
+  if (!has("sensor", "bat")) addApp("sensor", "Battery", false, "bat");
+  if (!has("sensor", "temp")) addApp("sensor", "Temperature", false, "temp");
+  if (!has("sensor", "hum")) addApp("sensor", "Humidity", false, "hum");
+  if (!has("candle", nullptr)) addApp("candle", "Christmas candle", false);
+  seeded = true;
+  saveConfigSoon();
 }
 
 void loadConfig() {
@@ -123,6 +153,7 @@ void loadConfig() {
   }
   if (ok) fromJson(d);
   if (apps.empty()) defaults();
+  if (!seeded) seed();
   applyRotation();
 }
 
