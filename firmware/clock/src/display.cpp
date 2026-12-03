@@ -83,8 +83,8 @@ void dismissNotification() {
 }
 
 // ---- buttons ----
-struct Btn { int pin; bool down = false; uint32_t since = 0; bool longFired = false; uint32_t lastUp = 0; int clicks = 0; };
-static Btn bL{PIN_BTN_LEFT}, bR{PIN_BTN_RIGHT}, bM{PIN_BTN_MIDDLE};
+struct Btn { int pin; bool down = false; uint32_t since = 0; bool longFired = false; uint32_t lastUp = 0; int clicks = 0; explicit Btn(int p) : pin(p) {} };
+static Btn bL(PIN_BTN_LEFT), bR(PIN_BTN_RIGHT), bM(PIN_BTN_MIDDLE);
 static void click(int which, int count) {
   if (which == 1 && count == 2) { showMessage(WiFi.localIP().toString(), 0x3EE0A1, 6000); return; }
   if (active) { if (which == 1) dismissNotification(); return; }
