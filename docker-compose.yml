@@ -3,9 +3,11 @@ services:
     image: ghcr.io/mightyx3n/zeropixel:latest
     container_name: zeropixel
     restart: unless-stopped
-    ports:
-      - "8090:8090"
+    # Host networking: the page is on port 8090 of this machine, and the
+    # network scan can find clocks on the home network.
+    network_mode: host
     environment:
       - TZ=Europe/Copenhagen
+      - PORT=8090
     volumes:
       - ./data:/data

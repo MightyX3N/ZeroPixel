@@ -17,7 +17,7 @@ The image is built automatically on every push to `main` (amd64 + arm64):
 ```
 ghcr.io/mightyx3n/zeropixel:latest
 ```
-Use the included `docker-compose.yml`, or in the NAS Docker UI pull that image, map port `8090` and mount a folder to `/data`.
+Use the included `docker-compose.yml` (host networking, page on port `8090`). In ZeroOS, paste it as your own app and set the page to port 8090.
 ```bash
 docker compose up -d
 ```
