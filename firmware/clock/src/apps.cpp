@@ -258,7 +258,7 @@ static void drawCandle(App* a, Canvas& c) {
 String playingAppId;
 static const uint32_t PCOL[4] = {0xFF3B30, 0x3D9BFF, 0x2BD96B, 0xFFC400};
 static int nPlayers(App* a) { return constrain(a->cfg["players"] | 2, 2, 4); }
-static uint32_t playerColor(App* a, int i) { return parseColor(a->cfg["colors"][i], PCOL[i]); }
+static uint32_t playerColor(App* a, int i) { return parseColor(JsonVariantConst(a->cfg["colors"][i]), PCOL[i]); }
 static int getScore(App* a, int i) { return a->cfg["scores"][i] | 0; }
 static void setScore(App* a, int i, int v) {
   if (!a->cfg["scores"].is<JsonArray>()) a->cfg["scores"].to<JsonArray>();
@@ -313,7 +313,7 @@ static void drawSandTimer(App* a, Canvas& c) {
   const int TOPROWS = 12;  // rows 1..12 hold sand; 13..15 and 16..18 are the neck
   bool v = vertical();
   auto put = [&](int x, int y, uint32_t col) { if (v) c.set(x, y, col); else c.set(y, x, col); };
-  uint32_t sand = parseColor(a->cfg["sand"], 0xFFCF6B), glass = 0x1C2A3C, wood = 0x8B5A2B;
+  uint32_t sand = parseColor(JsonVariantConst(a->cfg["sand"]), 0xFFCF6B), glass = 0x1C2A3C, wood = 0x8B5A2B;
   float prog = sandProgress(a);
   bool done = prog >= 1.0f;
   if (done && a->finishedAt && millis() - a->finishedAt < 10000 && (millis() / 300) % 2) glass = 0x3D9BFF;  // flash when it runs out
