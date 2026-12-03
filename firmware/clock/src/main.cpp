@@ -16,6 +16,9 @@ static bool apMode = false;
 
 static void startWifi() {
   WiFi.mode(WIFI_STA);
+  // Keep Wi-Fi fully awake. With power saving on, the clock draws so little current that the
+  // TC001's battery chip thinks nothing is connected and switches the power off.
+  WiFi.setSleep(false);
   WiFi.setHostname("zeropixel");
   WiFi.setAutoReconnect(true);
   String ssid = settings.ssid, pass = settings.pass;
@@ -27,10 +30,12 @@ static void startWifi() {
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 20000) { displayLoop(); delay(20); }
   if (WiFi.status() == WL_CONNECTED) {
+    WiFi.setSleep(false);
     showMessage(WiFi.localIP().toString(), 0x3EE0A1, 7000);
   } else {
     apMode = true;
     WiFi.mode(WIFI_AP);
+    WiFi.setSleep(false);
     WiFi.softAP("ZeroPixel-Setup");
   }
 }

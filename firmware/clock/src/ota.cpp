@@ -72,7 +72,7 @@ void requestUpdateCheck() { wantCheck = true; }
 void requestUpdateInstall() { wantInstall = true; }
 
 void updateTask(void*) {
-  vTaskDelay(pdMS_TO_TICKS(60000));  // let the clock settle after boot
+  vTaskDelay(pdMS_TO_TICKS(20000));  // let the clock settle after boot
   uint32_t lastCheck = 0;
   bool first = true;
   for (;;) {
