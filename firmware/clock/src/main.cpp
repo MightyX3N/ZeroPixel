@@ -45,6 +45,7 @@ void setup() {
   MDNS.begin("zeropixel");
   MDNS.addService("http", "tcp", 80);
   webBegin();
+  if (settings.ble) bleBegin();
   xTaskCreatePinnedToCore(fetchTask, "fetch", 12288, nullptr, 1, nullptr, 0);
   xTaskCreatePinnedToCore(updateTask, "update", 12288, nullptr, 1, nullptr, 0);
 }
@@ -53,6 +54,7 @@ void loop() {
   webLoop();
   displayLoop();
   soundLoop();
+  alarmTick();
   saveConfigTick();
   static uint32_t lastHint = 0;
   if (apMode && millis() - lastHint > 15000) { lastHint = millis(); showMessage("SETUP: WIFI ZEROPIXEL-SETUP  192.168.4.1", 0xFFA000, 14000); }

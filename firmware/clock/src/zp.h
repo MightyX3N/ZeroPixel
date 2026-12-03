@@ -67,6 +67,20 @@ const int32_t* findIcon(const String& name);  // builtin or custom, nullptr if u
 extern std::vector<std::pair<String, std::vector<int32_t>>> customIcons;
 
 // ---------- settings ----------
+struct Alarm {
+  uint8_t h = 7, m = 0;
+  uint8_t days = 0x7F;   // bit 0 = Monday ... bit 6 = Sunday
+  bool on = true;
+  String sound = "rise";
+  String label;
+};
+struct NightMode {
+  bool on = false;
+  uint16_t start = 22 * 60, end = 7 * 60;  // minutes after midnight
+  uint8_t style = 0;                       // 0 dim clock, 1 red clock, 2 screen off
+  uint8_t bri = 6;
+};
+
 struct Settings {
   String name = "ZeroPixel";
   String ssid, pass;
@@ -83,6 +97,11 @@ struct Settings {
   uint8_t rotation = 0;  // 0 horizontal, 1 vertical (turned left), 2 vertical (turned right), 3 upside down
   float tempOffset = 0;
   bool autoUpdate = true;
+  std::vector<Alarm> alarms;
+  uint8_t snoozeMin = 9;
+  NightMode night;
+  bool ble = false;       // iPhone notifications over Bluetooth
+  bool bleCalls = true;   // show incoming calls
 };
 void applyRotation();
 extern Settings settings;
@@ -107,6 +126,8 @@ struct App {
   int sel = 0;
   bool running = false;
   uint32_t startMs = 0, elapsedMs = 0, finishedAt = 0;
+  uint8_t phase = 0;   // pomodoro: 0 focus, 1 short break, 2 long break
+  int count = 0;       // pomodoro sessions done / stopwatch laps
 };
 extern std::vector<App*> apps;
 
@@ -166,7 +187,8 @@ const char* defaultAppConfig(const String& type);
 
 // apps.cpp
 extern String playingAppId;           // app in play mode ("" = none)
-bool isPlayApp(App* a);              // scoreboard, sand timer: OK plays them
+bool isPlayApp(App* a);              // scoreboard, timers: OK plays them
+bool playRepeats(App* a);            // left/right repeat while held (setting a timer)
 void playInput(App* a, int ev);       // 0 left, 1 right, 2 ok
 void resetScores(App* a);
 void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs);
@@ -186,7 +208,30 @@ bool switchTo(const String& name);
 void showMessage(const String& text, uint32_t color, uint32_t ms = 4000);
 void setUpdateProgress(int pct);
 
+// alarm.cpp: alarms, timers ringing, night mode
+void alarmTick();
+bool ringing();
+bool ringButton(int ev);                 // true when the press was for the ringing alarm
+void ring(const String& text, const String& sound, bool snoozable);
+void drawRinging(Canvas& c);
+bool nightActive();                      // inside the night hours and not woken by a button
+void nightWake();
+void alarmsToJson(JsonArray a);
+void alarmsFromJson(JsonArrayConst a);
+void nightToJson(JsonObject o);
+void nightFromJson(JsonObjectConst o);
+
+// ble.cpp: iPhone notifications
+void bleBegin();
+String bleStatus();
+
+// pixel art storage (config.cpp)
+bool fsReady();
+size_t fsFree();
+
 // sound.cpp
+bool soundPlaying();
+void stopSound();
 void soundBegin();
 void soundLoop();
 void playRtttl(const String& s);

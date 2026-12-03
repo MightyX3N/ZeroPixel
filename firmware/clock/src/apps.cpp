@@ -6,6 +6,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <time.h>
+#include <LittleFS.h>
 
 static const char* DAYS[] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"};
 static const char* MONTHS[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
@@ -351,7 +352,111 @@ static void drawSandTimer(App* a, Canvas& c) {
   }
 }
 
-bool isPlayApp(App* a) { return a->type == "scoreboard" || a->type == "sandtimer"; }
+// ---- pixel art: frames stored in /px_<id>.bin as raw RGB, w*h*3 bytes each ----
+static String pxKey;
+static uint8_t pxBuf[MW * MH * 3];
+static void drawPixelArt(App* a, Canvas& c) {
+  int fw = a->cfg["w"] | 32, fh = a->cfg["h"] | 8, frames = a->cfg["frames"] | 0;
+  int fps = constrain(a->cfg["fps"] | 4, 1, 30);
+  if (frames <= 0 || fw * fh != MW * MH || !fsReady()) {
+    Paint p; p.a = 0x5B6377;
+    if (c.h > c.w) { drawTextCenter(c, "NO", 10, p); drawTextCenter(c, "ART", 17, p); } else drawTextCenter(c, "NO ART", 1, p);
+    return;
+  }
+  int f = (int)((uint64_t)millis() * fps / 1000 % frames);
+  String key = a->id + ":" + String(f) + ":" + String(a->cfg["rev"] | 0);
+  if (key != pxKey) {
+    File fl = LittleFS.open("/px_" + a->id + ".bin", "r");
+    if (fl) { fl.seek((size_t)f * sizeof(pxBuf)); fl.read(pxBuf, sizeof(pxBuf)); fl.close(); }
+    pxKey = key;
+  }
+  bool same = fw == c.w && fh == c.h;
+  for (int y = 0; y < fh; y++) for (int x = 0; x < fw; x++) {
+    int i = (y * fw + x) * 3;
+    uint32_t col = ((uint32_t)pxBuf[i] << 16) | ((uint32_t)pxBuf[i + 1] << 8) | pxBuf[i + 2];
+    if (same) c.set(x, y, col);
+    else if (fw > fh) c.set(fh - 1 - y, x, col);  // wide picture on a standing clock: turned
+    else c.set(y, fw - 1 - x, col);               // tall picture on a lying clock: turned
+  }
+}
+
+// ---- timer, stopwatch, pomodoro ----
+static uint32_t runMs(App* a) { return a->elapsedMs + (a->running ? millis() - a->startMs : 0); }
+static String mmss(uint32_t ms, bool tenths = false) {
+  uint32_t s = ms / 1000;
+  char b[16];
+  if (s >= 3600) snprintf(b, sizeof(b), "%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60));
+  else if (tenths && s < 600) snprintf(b, sizeof(b), "%u:%02u.%u", (unsigned)(s / 60), (unsigned)(s % 60), (unsigned)(ms / 100 % 10));
+  else snprintf(b, sizeof(b), "%02u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
+  return b;
+}
+// big readable time: horizontally on one line, standing up as minutes over seconds
+static void drawTime(Canvas& c, const String& t, uint32_t col, int barPct, uint32_t barCol, bool paused) {
+  Paint p; p.a = paused && (millis() / 500) % 2 ? scaleColor(col, 0.35f) : col;
+  if (c.h > c.w) {
+    int colon = t.lastIndexOf(':');
+    String a = t.substring(0, colon), b = t.substring(colon + 1);
+    int dot = b.indexOf('.');
+    drawTextCenter(c, a.length() > 2 ? a.substring(a.length() - 2) : a, 3, p);
+    if (a.length() > 2) { Paint d; d.a = scaleColor(col, 0.5f); drawTextCenter(c, a.substring(0, a.indexOf(':')), 0, d); }
+    drawTextCenter(c, dot >= 0 ? b.substring(0, dot) : b, 11, p);
+    if (dot >= 0) { Paint d; d.a = scaleColor(col, 0.5f); drawTextCenter(c, b.substring(dot + 1), 18, d); }
+    if (barPct >= 0) for (int i = 0; i < 8; i++) c.hline(2, 31 - i, 4, i < (barPct * 8 + 99) / 100 ? barCol : scaleColor(barCol, 0.12f));
+    return;
+  }
+  drawTextCenter(c, t, barPct >= 0 ? 0 : 1, p);
+  if (barPct >= 0) { c.hline(0, 7, MW, scaleColor(barCol, 0.12f)); c.hline(0, 7, MW * barPct / 100, barCol); }
+}
+
+static uint32_t timerTotal(App* a) { return (uint32_t)(a->cfg["seconds"] | 300) * 1000UL; }
+static void drawTimer(App* a, Canvas& c) {
+  uint32_t total = timerTotal(a), el = runMs(a);
+  if (a->running && el >= total) {
+    a->running = false; a->elapsedMs = 0;
+    ring("TIME UP", (a->cfg["sound"] | true) ? "alert" : "-", false);
+    el = 0;
+  }
+  uint32_t left = total > el ? total - el : 0;
+  bool idleSet = !a->running && a->elapsedMs == 0;
+  drawTime(c, mmss(left + (left % 1000 ? 1000 - left % 1000 : 0)), idleSet ? 0x3EE0A1 : 0xFFFFFF,
+           idleSet ? -1 : (int)(100 - 100ULL * el / max<uint32_t>(1, total)), 0xFF9F1C, !a->running && !idleSet);
+}
+
+static void drawStopwatch(App* a, Canvas& c) {
+  drawTime(c, mmss(runMs(a), true), a->running ? 0xFFFFFF : 0x9AA5B1, -1, 0, !a->running && a->elapsedMs);
+}
+
+static uint32_t pomoLen(App* a, int phase) {
+  int m = phase == 0 ? (a->cfg["work"] | 25) : phase == 1 ? (a->cfg["short"] | 5) : (a->cfg["long"] | 15);
+  return m * 60000UL;
+}
+static void pomoNext(App* a) {
+  if (a->phase == 0) { a->count++; a->phase = (a->count % max(1, (int)(a->cfg["rounds"] | 4)) == 0) ? 2 : 1; }
+  else a->phase = 0;
+  a->elapsedMs = 0; a->startMs = millis();
+}
+static void drawPomodoro(App* a, Canvas& c) {
+  uint32_t len = pomoLen(a, a->phase), el = runMs(a);
+  if (a->running && el >= len) {
+    pomoNext(a);
+    if (a->cfg["sound"] | true) playRtttl(a->phase == 0 ? "rise" : "chime");
+    showMessage(a->phase == 0 ? "FOCUS" : a->phase == 1 ? "BREAK" : "LONG BREAK", a->phase == 0 ? 0xFF3B30 : 0x2BD96B, 2500);
+    el = 0;
+  }
+  uint32_t left = len > el ? len - el : 0;
+  uint32_t col = a->phase == 0 ? 0xFF3B30 : 0x2BD96B;
+  int rounds = max(1, (int)(a->cfg["rounds"] | 4)), done = a->count % rounds;
+  drawTime(c, mmss(left + (left % 1000 ? 1000 - left % 1000 : 0)), col, -1, 0, !a->running && a->elapsedMs);
+  // dots for the focus sessions done in this round
+  if (c.h > c.w) { for (int i = 0; i < rounds && i < 8; i++) c.set(i % 2 ? 5 : 2, 24 + (i / 2) * 2, i < done ? col : 0x2A2F3A); }
+  else for (int i = 0; i < rounds && i < 8; i++) c.set(MW / 2 - rounds + i * 2, 7, i < done ? col : 0x2A2F3A);
+}
+
+bool isPlayApp(App* a) {
+  const String& t = a->type;
+  return t == "scoreboard" || t == "sandtimer" || t == "timer" || t == "stopwatch" || t == "pomodoro";
+}
+bool playRepeats(App* a) { return a->type == "timer" && !a->running && a->elapsedMs == 0; }
 
 void playInput(App* a, int ev) {
   if (a->type == "scoreboard") {
@@ -359,6 +464,29 @@ void playInput(App* a, int ev) {
     a->sel %= n;
     if (ev == 2) a->sel = (a->sel + 1) % n;
     else { setScore(a, a->sel, constrain(getScore(a, a->sel) + (ev == 1 ? 1 : -1), 0, 99)); saveConfigSoon(); }
+  } else if (a->type == "timer") {
+    bool setMode = !a->running && a->elapsedMs == 0;
+    if (ev == 2) {
+      if (a->running) { a->elapsedMs += millis() - a->startMs; a->running = false; }
+      else { a->startMs = millis(); a->running = true; }
+    } else if (setMode) {  // left/right set the time: 10 s steps under a minute, then minutes
+      int sec = a->cfg["seconds"] | 300;
+      int step = (sec < 60 || (sec == 60 && ev == 0)) ? 10 : 60;
+      a->cfg["seconds"] = constrain(sec + (ev == 1 ? step : -step), 10, 6 * 3600);
+      saveConfigSoon();
+    } else { a->running = false; a->elapsedMs = 0; }  // left/right while running or paused: reset
+  } else if (a->type == "stopwatch") {
+    if (ev == 2) {
+      if (a->running) { a->elapsedMs += millis() - a->startMs; a->running = false; }
+      else { a->startMs = millis(); a->running = true; }
+    } else if (ev == 0) { a->running = false; a->elapsedMs = 0; a->count = 0; }
+    else if (a->running) { a->count++; showMessage("LAP " + String(a->count) + " " + mmss(runMs(a), true), 0x22D3EE, 2500); }
+  } else if (a->type == "pomodoro") {
+    if (ev == 2) {
+      if (a->running) { a->elapsedMs += millis() - a->startMs; a->running = false; }
+      else { a->startMs = millis(); a->running = true; }
+    } else if (ev == 0) { a->running = false; a->elapsedMs = 0; a->phase = 0; a->count = 0; }
+    else { bool r = a->running; pomoNext(a); a->running = r; }
   } else if (a->type == "sandtimer") {
     if (ev == 2) {  // start / pause (or start again after it ran out)
       if (a->running) { a->elapsedMs += millis() - a->startMs; a->running = false; }
@@ -379,6 +507,10 @@ void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
   if (t == "candle") return drawCandle(a, c);
   if (t == "scoreboard") return drawScoreboard(a, c);
   if (t == "sandtimer") return drawSandTimer(a, c);
+  if (t == "timer") return drawTimer(a, c);
+  if (t == "stopwatch") return drawStopwatch(a, c);
+  if (t == "pomodoro") return drawPomodoro(a, c);
+  if (t == "pixelart") return drawPixelArt(a, c);
   if (t == "text") return iconText(c, findIcon(k["icon"] | ""), k["text"] | "", paintFrom(k, shownMs / 60), shownMs, wantMs);
   if (t == "sensor") {
     String w = k["which"] | "temp", s;

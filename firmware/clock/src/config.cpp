@@ -37,6 +37,10 @@ const char* defaultAppConfig(const String& t) {
   if (t == "candle") return R"({"start":"12-01","days":24,"mode":"step","showNumber":true,"pine":true,"body":"#f2eee4","marks":"#d01818"})";
   if (t == "scoreboard") return R"({"players":2,"scores":[0,0,0,0],"colors":["#ff3b30","#3d9bff","#2bd96b","#ffc400"],"names":["P1","P2","P3","P4"]})";
   if (t == "sandtimer") return R"({"minutes":5,"sound":true,"sand":"#ffcf6b"})";
+  if (t == "timer") return R"({"seconds":300,"sound":true})";
+  if (t == "stopwatch") return "{}";
+  if (t == "pomodoro") return R"({"work":25,"short":5,"long":15,"rounds":4,"sound":true})";
+  if (t == "pixelart") return R"({"w":32,"h":8,"fps":4,"frames":0,"rev":0})";
   if (t == "sensor") return R"({"which":"temp","color":"#ffffff"})";
   return "{}";
 }
@@ -74,6 +78,10 @@ static void toJson(JsonDocument& d) {
   s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
   s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
   s["autoUpdate"] = settings.autoUpdate;
+  alarmsToJson(s["alarms"].to<JsonArray>());
+  s["snooze"] = settings.snoozeMin;
+  nightToJson(s["night"].to<JsonObject>());
+  s["ble"] = settings.ble; s["bleCalls"] = settings.bleCalls;
   d["seedVer"] = seedVer;
   JsonArray fa = d["folders"].to<JsonArray>();
   for (Folder* f : folders) { JsonObject o = fa.add<JsonObject>(); o["id"] = f->id; o["name"] = f->name; o["icon"] = f->icon; }
@@ -99,6 +107,11 @@ static void fromJson(JsonDocument& d) {
   settings.tempOffset = s["tempOffset"] | 0.0f;
   settings.idleSeconds = s["idleSeconds"] | 30;
   settings.autoUpdate = s["autoUpdate"] | true;
+  alarmsFromJson(s["alarms"]);
+  settings.snoozeMin = s["snooze"] | 9;
+  nightFromJson(s["night"]);
+  settings.ble = s["ble"] | false;
+  settings.bleCalls = s["bleCalls"] | true;
   seedVer = d["seedVer"] | ((d["seeded"] | false) ? 1 : 0);
   for (Folder* f : folders) delete f;
   folders.clear();
@@ -142,7 +155,12 @@ static void seed() {
     if (!has("scoreboard", nullptr)) addApp("scoreboard", "Scoreboard", false)->inRotation = false;
     if (!has("sandtimer", nullptr)) addApp("sandtimer", "Sand timer", false)->inRotation = false;
   }
-  seedVer = 2;
+  if (seedVer < 3) {
+    if (!has("timer", nullptr)) addApp("timer", "Timer", false)->inRotation = false;
+    if (!has("stopwatch", nullptr)) addApp("stopwatch", "Stopwatch", false)->inRotation = false;
+    if (!has("pomodoro", nullptr)) addApp("pomodoro", "Pomodoro", false)->inRotation = false;
+  }
+  seedVer = 3;
   saveConfigSoon();
 }
 
@@ -163,7 +181,7 @@ void loadConfig() {
   }
   if (ok) fromJson(d);
   if (apps.empty()) defaults();
-  if (seedVer < 2) seed();
+  if (seedVer < 3) seed();
   applyRotation();
 }
 
@@ -181,6 +199,9 @@ static void saveNow() {
     Preferences pr; pr.begin("zpcfg", false); pr.putString("cfg", s); pr.end();
   }
 }
+
+bool fsReady() { return useFs; }
+size_t fsFree() { return useFs ? LittleFS.totalBytes() - LittleFS.usedBytes() : 0; }
 
 void saveConfigSoon() { saveAt = millis() + 1500; if (!saveAt) saveAt = 1; }
 void saveConfigTick() {

@@ -74,3 +74,6 @@ void soundLoop() {
   if (n.freq) ledcWriteTone(CH, n.freq); else ledcWrite(CH, 0);
   noteEnd = millis() + n.ms;
 }
+
+bool soundPlaying() { return playing; }
+void stopSound() { notes.clear(); playing = false; ledcWrite(CH, 0); }

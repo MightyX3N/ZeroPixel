@@ -104,6 +104,7 @@ struct MItem {
 };
 struct Menu { std::function<std::vector<MItem>()> build; int sel; };
 static std::vector<Menu> menus;
+static uint32_t restartSoon = 0;
 static bool editing = false;
 
 static MItem backItem() { MItem m; m.label = "BACK"; m.icon = "back"; m.ok = [] { if (!menus.empty()) menus.pop_back(); }; return m; }
@@ -154,6 +155,10 @@ static const char* typeIcon(App* a) {
   if (t == "candle") return "candle";
   if (t == "scoreboard") return "score";
   if (t == "sandtimer") return "hourglass";
+  if (t == "timer") return "hourglass";
+  if (t == "stopwatch") return "clock";
+  if (t == "pomodoro") return "clock";
+  if (t == "pixelart") return "heart";
   if (t == "text") return "bell";
   if (t == "sensor") { String w = a->cfg["which"] | "temp"; return w == "bat" ? "battery" : w == "hum" ? "drop" : "thermo"; }
   return "gear";
@@ -211,6 +216,60 @@ static std::vector<MItem> appsMenu() {
   return v;
 }
 
+static String hhmm(int h, int m) { char b[6]; snprintf(b, sizeof(b), "%02d:%02d", h, m); return b; }
+
+static std::vector<MItem> alarmMenu(int i) {
+  std::vector<MItem> v;
+  if (i >= (int)settings.alarms.size()) { v.push_back(backItem()); return v; }
+  v.push_back(boolItem("ON", "bell", [i]() -> bool& { return settings.alarms[i].on; }));
+  v.push_back(numberItem("HOUR", "clock", 0, 23, 1, "", [i] { return (int)settings.alarms[i].h; }, [i](int x) { settings.alarms[i].h = x; }));
+  v.push_back(numberItem("MIN", "clock", 0, 55, 5, "", [i] { return (int)settings.alarms[i].m; }, [i](int x) { settings.alarms[i].m = x; }));
+  v.push_back(choiceItem("SOUND", "music", {"RISE", "CHIME", "BEEP", "ALERT"},
+    [i] { String s = settings.alarms[i].sound; return s == "chime" ? 1 : s == "beep" ? 2 : s == "alert" ? 3 : 0; },
+    [i](int x) { const char* n[] = {"rise", "chime", "beep", "alert"}; settings.alarms[i].sound = n[x]; playRtttl(n[x]); }));
+  v.push_back(choiceItem("DAYS", "calendar", {"EVERY DAY", "MON-FRI", "WEEKEND", "CUSTOM"},
+    [i] { uint8_t d = settings.alarms[i].days; return d == 0x7F ? 0 : d == 0x1F ? 1 : d == 0x60 ? 2 : 3; },
+    [i](int x) { if (x == 0) settings.alarms[i].days = 0x7F; else if (x == 1) settings.alarms[i].days = 0x1F; else if (x == 2) settings.alarms[i].days = 0x60; }));
+  MItem del; del.label = "DELETE"; del.icon = "cross";
+  del.ok = [i] { if (i < (int)settings.alarms.size()) settings.alarms.erase(settings.alarms.begin() + i); saveConfigSoon(); if (!menus.empty()) menus.pop_back(); };
+  v.push_back(del);
+  v.push_back(backItem());
+  return v;
+}
+
+static std::vector<MItem> alarmsMenu() {
+  std::vector<MItem> v;
+  for (size_t i = 0; i < settings.alarms.size(); i++) {
+    MItem m; m.label = hhmm(settings.alarms[i].h, settings.alarms[i].m); m.icon = "bell";
+    m.value = [i] { return i < settings.alarms.size() && settings.alarms[i].on ? String("ON") : String("OFF"); };
+    m.ok = [i] { menus.push_back({[i] { return alarmMenu(i); }, 0}); };
+    v.push_back(m);
+  }
+  if (settings.alarms.size() < 8) {
+    MItem add; add.label = "ADD"; add.icon = "bell";
+    add.ok = [] { settings.alarms.push_back(Alarm()); saveConfigSoon(); int i = settings.alarms.size() - 1; menus.push_back({[i] { return alarmMenu(i); }, 0}); };
+    v.push_back(add);
+  }
+  v.push_back(numberItem("SNOOZE", "hourglass", 1, 30, 1, "M", [] { return (int)settings.snoozeMin; }, [](int x) { settings.snoozeMin = x; }));
+  v.push_back(backItem());
+  return v;
+}
+
+static std::vector<MItem> nightMenu() {
+  std::vector<MItem> v;
+  v.push_back(boolItem("ON", "moon", []() -> bool& { return settings.night.on; }));
+  MItem from = numberItem("FROM", "moon", 0, 1410, 30, "", [] { return (int)settings.night.start; }, [](int x) { settings.night.start = x; });
+  from.value = [] { return hhmm(settings.night.start / 60, settings.night.start % 60); };
+  v.push_back(from);
+  MItem to = numberItem("TO", "sun", 0, 1410, 30, "", [] { return (int)settings.night.end; }, [](int x) { settings.night.end = x; });
+  to.value = [] { return hhmm(settings.night.end / 60, settings.night.end % 60); };
+  v.push_back(to);
+  v.push_back(choiceItem("STYLE", "moon", {"DIM", "RED", "OFF"}, [] { return (int)settings.night.style; }, [](int x) { settings.night.style = x; }));
+  v.push_back(numberItem("BRIGHT", "sun", 1, 80, 1, "", [] { return (int)settings.night.bri; }, [](int x) { settings.night.bri = x; }));
+  v.push_back(backItem());
+  return v;
+}
+
 static std::vector<MItem> settingsMenu() {
   std::vector<MItem> v;
   MItem bri = numberItem("BRIGHT", "sun", 2, 255, 13, "", [] { return (int)settings.brightness; }, [](int x) { settings.brightness = x; });
@@ -226,6 +285,16 @@ static std::vector<MItem> settingsMenu() {
   v.push_back(numberItem("EACH", "hourglass", 3, 60, 1, "S", [] { return (int)settings.appSeconds; }, [](int x) { settings.appSeconds = x; }));
   MItem am; am.label = "APPS"; am.icon = "folder"; am.ok = [] { menus.push_back({appsMenu, 0}); };
   v.push_back(am);
+  MItem al; al.label = "ALARMS"; al.icon = "bell"; al.ok = [] { menus.push_back({alarmsMenu, 0}); };
+  al.value = [] { int n = 0; for (auto& a : settings.alarms) n += a.on; return n ? String(n) : String(""); };
+  v.push_back(al);
+  MItem nm; nm.label = "NIGHT"; nm.icon = "moon"; nm.ok = [] { menus.push_back({nightMenu, 0}); };
+  nm.value = [] { return settings.night.on ? String("ON") : String("OFF"); };
+  v.push_back(nm);
+  MItem bt; bt.label = "IPHONE"; bt.icon = "bell"; bt.toggle = true;
+  bt.value = [] { return settings.ble ? String("ON") : String("OFF"); };
+  bt.change = [](int) { settings.ble = !settings.ble; saveConfigSoon(); showMessage("RESTARTING", 0x3D9BFF, 3000); restartSoon = millis() + 2500; };
+  v.push_back(bt);
   v.push_back(boolItem("AUTO UPD", "update", []() -> bool& { return settings.autoUpdate; }));
   MItem upd; upd.label = "UPDATE"; upd.icon = "update";
   upd.value = [] { return updateAvailable.length() ? updateAvailable : String("CHECK"); };
@@ -256,6 +325,16 @@ static std::vector<MItem> playMenu(App* a) {
   } else if (a->type == "sandtimer") {
     v.push_back(numberItem("TIME", "hourglass", 1, 90, 1, "M", [a] { return (int)(a->cfg["minutes"] | 5.0f); },
                            [a](int x) { a->cfg["minutes"] = x; a->elapsedMs = 0; a->running = false; a->finishedAt = 0; }));
+    v.push_back(cfgBool(a, "SOUND", "music", "sound", true));
+  } else if (a->type == "timer") {
+    v.push_back(numberItem("MINUTES", "hourglass", 1, 360, 1, "M", [a] { return max(1, (int)(a->cfg["seconds"] | 300) / 60); },
+                           [a](int x) { a->cfg["seconds"] = x * 60; a->running = false; a->elapsedMs = 0; }));
+    v.push_back(cfgBool(a, "SOUND", "music", "sound", true));
+  } else if (a->type == "pomodoro") {
+    v.push_back(numberItem("FOCUS", "clock", 5, 90, 5, "M", [a] { return (int)(a->cfg["work"] | 25); }, [a](int x) { a->cfg["work"] = x; }));
+    v.push_back(numberItem("BREAK", "clock", 1, 30, 1, "M", [a] { return (int)(a->cfg["short"] | 5); }, [a](int x) { a->cfg["short"] = x; }));
+    v.push_back(numberItem("LONG", "clock", 5, 45, 5, "M", [a] { return (int)(a->cfg["long"] | 15); }, [a](int x) { a->cfg["long"] = x; }));
+    v.push_back(numberItem("ROUNDS", "rotate", 2, 8, 1, "", [a] { return (int)(a->cfg["rounds"] | 4); }, [a](int x) { a->cfg["rounds"] = x; }));
     v.push_back(cfgBool(a, "SOUND", "music", "sound", true));
   }
   String id = a->id;
@@ -292,6 +371,8 @@ static void openItem(const Item& it) {
 void buttonEvent(int ev) {
   Lock l;
   lastInput = millis();
+  if (ringButton(ev)) return;
+  if (nightActive()) { nightWake(); return; }
   if (ev == 4) { showMessage(WiFi.localIP().toString(), 0x3EE0A1, 6000); return; }
   if (messageUntil && (int32_t)(millis() - messageUntil) < 0) { messageUntil = 0; return; }
   if (!screenOn) { screenOn = true; return; }
@@ -369,6 +450,11 @@ void dismissNotification() {
   if (active) { delete active; active = nullptr; }
 }
 
+static bool repeatPlay() {
+  if (!playingAppId.length() || !menus.empty()) return false;
+  App* a = findApp(playingAppId);
+  return a && playRepeats(a);
+}
 // ---- buttons: debounce, hold, double press, auto-repeat for left/right while editing ----
 struct Btn { int pin; bool down = false; uint32_t since = 0, lastRepeat = 0, lastUp = 0; bool held = false; int clicks = 0; explicit Btn(int p) : pin(p) {} };
 static Btn bL(PIN_BTN_LEFT), bR(PIN_BTN_RIGHT), bM(PIN_BTN_MIDDLE);
@@ -377,7 +463,7 @@ static void pollSide(Btn& b, int ev) {
   uint32_t now = millis();
   if (d && !b.down) { b.down = true; b.since = now; b.lastRepeat = now; if (settings.sound) playRtttl("click"); buttonEvent(ev); }
   else if (!d && b.down) b.down = false;
-  else if (d && editing && now - b.since > 450 && now - b.lastRepeat > 110) { b.lastRepeat = now; buttonEvent(ev); }
+  else if (d && (editing || repeatPlay()) && now - b.since > 450 && now - b.lastRepeat > 110) { b.lastRepeat = now; buttonEvent(ev); }
 }
 static void pollMiddle(Btn& b) {
   bool d = digitalRead(b.pin) == LOW;
@@ -393,7 +479,9 @@ static void pollMiddle(Btn& b) {
 }
 
 // ---- brightness ----
+static int briOverride = -1;
 static uint8_t currentBrightness() {
+  if (briOverride >= 0) return briOverride;
   if (!settings.autoBrightness) return settings.brightness;
   static float smooth = -1;
   ldrRaw = analogRead(PIN_LDR);
@@ -498,6 +586,7 @@ static void renderItem(const Item& it, Canvas& c, uint32_t shown, uint32_t& want
 // ================================================================== frame
 void displayLoop() {
   static uint32_t lastFrame = 0;
+  if (restartSoon && (int32_t)(millis() - restartSoon) > 0) { saveConfigTick(); delay(1700); saveConfigTick(); ESP.restart(); }
   pollSide(bL, 0); pollSide(bR, 1); pollMiddle(bM);
   if (millis() - lastFrame < 20) return;
   lastFrame = millis();
@@ -514,6 +603,8 @@ void displayLoop() {
     }
     push(c); return;
   }
+  briOverride = -1;
+  if (ringing()) { Lock l; drawRinging(c); push(c); return; }
   if (messageUntil && (int32_t)(millis() - messageUntil) < 0) {
     Paint p; p.a = messageColor;
     horizontalCanvas(c);
@@ -550,6 +641,20 @@ void displayLoop() {
     push(c);
     if (!active->hold && shown > max(active->durationMs, want)) { delete active; active = nullptr; }
     return;
+  }
+
+  // night mode: only the clock, dimmed (or red), or nothing at all
+  if (nightActive()) {
+    if (settings.night.style == 2) { briOverride = 0; push(c); return; }
+    App* clk = nullptr;
+    for (App* a : apps) if (a->type == "clock") { clk = a; break; }
+    if (!clk && !apps.empty()) clk = apps[0];
+    uint32_t w = 0;
+    if (clk) renderApp(clk, c, 0, w);
+    if (settings.night.style == 1)
+      for (int i = 0; i < MW * MH; i++) { uint32_t v = c.px[i]; if (v) { uint8_t m = max((v >> 16) & 255, max((v >> 8) & 255, v & 255)); c.px[i] = (uint32_t)m << 16; } }
+    briOverride = settings.night.bri;
+    push(c); return;
   }
 
   // pushed apps expire when their sender stops updating them

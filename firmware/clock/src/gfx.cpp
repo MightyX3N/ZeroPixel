@@ -46,6 +46,7 @@ static const Glyph* findGlyph(uint16_t code, int font) {
   const Glyph* tab = font ? FONT_BIG : FONT_SMALL;
   int n = font ? FONT_BIG_N : FONT_SMALL_N;
   if (code >= 'a' && code <= 'z') code -= 32;
+  if (code == 0xE6 || code == 0xF8 || code == 0xE5 || code == 0xE4 || code == 0xF6 || code == 0xFC) code -= 0x20;  // æøåäöü
   for (int i = 0; i < n; i++) if (tab[i].code == code) return &tab[i];
   if (font) return findGlyph(code, 0);  // big font only has digits: fall back to small
   for (int i = 0; i < n; i++) if (tab[i].code == '?') return &tab[i];

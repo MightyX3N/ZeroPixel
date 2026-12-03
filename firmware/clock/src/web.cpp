@@ -6,6 +6,7 @@
 #include <Update.h>
 #include <algorithm>
 #include "ui.h"
+#include <LittleFS.h>
 
 static WebServer server(80);
 static bool otaRunning = false;
@@ -43,10 +44,15 @@ static void settingsTo(JsonObject s) {
   s["transition"] = settings.transition; s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
   s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
   s["autoUpdate"] = settings.autoUpdate;
+  alarmsToJson(s["alarms"].to<JsonArray>());
+  s["snooze"] = settings.snoozeMin;
+  nightToJson(s["night"].to<JsonObject>());
+  s["ble"] = settings.ble; s["bleCalls"] = settings.bleCalls; s["bleStatus"] = bleStatus();
   // AWTRIX names, for the NAS app's brightness controls
   s["BRI"] = settings.brightness; s["ABRI"] = settings.autoBrightness; s["ATIME"] = settings.appSeconds; s["ATRANS"] = settings.autoSwitch;
 }
 
+static bool bleRestart = false;  // Bluetooth is set up at boot: switching it restarts the clock
 static void applySettings(JsonObjectConst s) {
   Lock l;
   bool tzChanged = false;
@@ -67,6 +73,11 @@ static void applySettings(JsonObjectConst s) {
   if (!s["rotation"].isNull()) { settings.rotation = constrain(s["rotation"].as<int>(), 0, 3); applyRotation(); }
   if (!s["tempOffset"].isNull()) settings.tempOffset = s["tempOffset"].as<float>();
   if (!s["autoUpdate"].isNull()) settings.autoUpdate = s["autoUpdate"];
+  if (s["alarms"].is<JsonArrayConst>()) alarmsFromJson(s["alarms"]);
+  if (!s["snooze"].isNull()) settings.snoozeMin = constrain(s["snooze"].as<int>(), 1, 30);
+  if (s["night"].is<JsonObjectConst>()) nightFromJson(s["night"]);
+  if (!s["bleCalls"].isNull()) settings.bleCalls = s["bleCalls"];
+  if (!s["ble"].isNull() && (bool)s["ble"] != settings.ble) { settings.ble = s["ble"]; bleRestart = true; }
   if (!s["idleSeconds"].isNull()) settings.idleSeconds = constrain(s["idleSeconds"].as<int>(), 5, 3600);
   if (tzChanged) configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com", "time.cloudflare.com");
   saveConfigSoon();
@@ -127,6 +138,42 @@ static void handleCustom() {
   int life = o["lifetime"] | 0;
   p->expires = life > 0 ? millis() + life * 1000UL : 0;
   if (fresh) { p->pos = o["pos"] | -1; pushed.push_back(p); }
+  ok();
+}
+
+// ---- pixel art frames: raw RGB, w*h*3 bytes per frame ----
+static File pxFile;
+static bool pxOk = false;
+static void pxChunk() {
+  HTTPUpload& u = server.upload();
+  String id = server.arg("id");
+  if (u.status == UPLOAD_FILE_START) {
+    pxOk = fsReady() && id.length() && server.header("Content-Length").toInt() < (int)fsFree() + 8192;
+    if (pxOk) pxFile = LittleFS.open("/px_" + id + ".tmp", "w");
+    pxOk = pxOk && pxFile;
+  } else if (u.status == UPLOAD_FILE_WRITE && pxOk) {
+    if (pxFile.write(u.buf, u.currentSize) != u.currentSize) pxOk = false;
+  } else if (u.status == UPLOAD_FILE_END || u.status == UPLOAD_FILE_ABORTED) {
+    if (pxFile) pxFile.close();
+    if (u.status == UPLOAD_FILE_ABORTED) pxOk = false;
+  }
+}
+static void pxDone() {
+  String id = server.arg("id");
+  int w = server.arg("w").toInt(), h = server.arg("h").toInt(), fps = server.arg("fps").toInt();
+  String tmp = "/px_" + id + ".tmp", fin = "/px_" + id + ".bin";
+  if (!pxOk) { LittleFS.remove(tmp); return fail(507, fsReady() ? "Not enough space on the clock" : "This clock has no storage for pictures"); }
+  File f = LittleFS.open(tmp, "r"); size_t size = f ? f.size() : 0; if (f) f.close();
+  if (w * h != MW * MH || !size || size % (w * h * 3)) { LittleFS.remove(tmp); return fail(400, "Frames must be 32x8 or 8x32"); }
+  LittleFS.remove(fin);
+  LittleFS.rename(tmp, fin);
+  Lock l;
+  for (App* a : apps) if (a->id == id) {
+    a->cfg["w"] = w; a->cfg["h"] = h; a->cfg["frames"] = (int)(size / (w * h * 3));
+    if (fps > 0) a->cfg["fps"] = fps;
+    a->cfg["rev"] = (a->cfg["rev"] | 0) + 1;
+  }
+  saveConfigSoon();
   ok();
 }
 
@@ -201,6 +248,7 @@ void webBegin() {
   server.on("/api/settings", HTTP_POST, [] {
     JsonDocument d; if (!body(d)) return fail(400, "Invalid JSON");
     applySettings(d.as<JsonObjectConst>()); ok();
+    if (bleRestart) { bleRestart = false; saveConfigTick(); delay(1600); saveConfigTick(); ESP.restart(); }
   });
   server.on("/api/wifi", HTTP_POST, [] {
     JsonDocument d; if (!body(d)) return fail(400, "Invalid JSON");
@@ -237,6 +285,7 @@ void webBegin() {
   server.on("/api/apps/delete", HTTP_POST, [] {
     JsonDocument d; if (!body(d)) return fail(400, "Invalid JSON");
     Lock l;
+    if (fsReady()) LittleFS.remove("/px_" + String(d["id"] | "") + ".bin");
     for (size_t i = 0; i < apps.size(); i++) if (apps[i]->id == (d["id"] | "")) { delete apps[i]; apps.erase(apps.begin() + i); break; }
     saveConfigSoon(); ok();
   });
@@ -250,6 +299,17 @@ void webBegin() {
     apps = sorted;
     saveConfigSoon(); ok();
   });
+
+  // pixel art
+  server.on("/api/pixelart", HTTP_POST, pxDone, pxChunk);
+  server.on("/api/pixelart", HTTP_GET, [] {
+    String fn = "/px_" + server.arg("id") + ".bin";
+    if (!fsReady() || !LittleFS.exists(fn)) { cors(); server.send(200, "application/octet-stream", ""); return; }
+    File f = LittleFS.open(fn, "r");
+    cors(); server.streamFile(f, "application/octet-stream");
+    f.close();
+  });
+  server.on("/api/storage", HTTP_GET, [] { JsonDocument d; d["ready"] = fsReady(); d["free"] = fsFree(); sendJson(d); });
 
   // folders
   server.on("/api/folders/save", HTTP_POST, [] {
