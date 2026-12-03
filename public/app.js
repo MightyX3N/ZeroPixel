@@ -182,7 +182,7 @@ async function loadDevSettings(d) {
 function renderBanner() {
   const d = curDev(), s = S.devSettings[d?.id], el = $('#clockBanner');
   if (!el) return;
-  if (!s || s.TIM === false) { el.innerHTML = ''; return; }
+  if (!s || s.TIM !== true) { el.innerHTML = ''; return; }
   el.innerHTML = `<div class="banner"><span class="bi">⏱</span><div>
     <b>The clock's built-in time app is still on</b>
     <span>It keeps its own time, which is why it drifts. Switch to ZeroPixel's clock: it runs on the NAS time (NTP) and arrives on the exact second.</span></div>
@@ -583,6 +583,12 @@ const DISPLAY = [
 ];
 function renderDisplayTab() {
   const d = curDev(), s = S.devSettings[d.id];
+  if (d.status.kind === 'zeropixel') {
+    $('#tabBody').innerHTML = `<div class="card"><h3>This clock runs the ZeroPixel firmware</h3>
+      <p class="muted">It keeps its own time and runs its own apps. Its display settings, time zone, Wi-Fi and firmware updates are on its own page. Apps you add here are sent to it on top of its own.</p>
+      <a class="btn primary" href="http://${esc(d.host)}" target="_blank">Open the clock's page</a></div>`;
+    return;
+  }
   if (!s) {
     $('#tabBody').innerHTML = `<div class="card empty" style="padding:40px">${d.status.online ? 'Loading settings…' : 'The clock is offline — settings can be changed once it is reachable.'}</div>`;
     return;

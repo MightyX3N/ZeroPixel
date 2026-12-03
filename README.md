@@ -38,3 +38,12 @@ npm start
 Open the clock in ZeroPixel and press **Fix the clock**. This turns off AWTRIX's built-in time app, puts the ZeroPixel clock first in the rotation, and reboots the clock.
 
 Every app ZeroPixel sends has a lifetime. If the container stops, the clock removes those apps after a short while instead of showing a frozen time.
+
+## Clock firmware (optional)
+`firmware/clock` is ZeroPixel's own firmware for the TC001. It replaces AWTRIX and runs on its own: it syncs the time over the internet, runs the built-in apps (clock, date, text, weather, countdown, JSON values, Minecraft and Source servers, sensors), and has its own web page and HTTP API at `http://<clock-ip>/`. The NAS app finds it automatically and sends plugin apps and notifications to it.
+
+GitHub builds it on every change. The files are in the [firmware-latest release](https://github.com/MightyX3N/ZeroPixel/releases/tag/firmware-latest):
+- `zeropixel-clock.bin`: the firmware. Upload it on the clock's page (Update tab), or with the Ulanzi updater on a stock clock.
+- `zeropixel-test-ota.bin`: a minimal test firmware with only Wi-Fi and an updater.
+
+API: `POST /api/notify` and `GET /api/notify?text=...` send notifications. `POST /api/custom?name=x` with `{pixels:[256]}` or `{text, icon, color}` adds an app (an empty body removes it). `GET /api/stats`, `/api/state` and `/api/screen` read the clock. `POST /api/settings`, `/api/apps/save`, `/api/power`, `/api/nextapp` and `/api/switch` control it.

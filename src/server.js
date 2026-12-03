@@ -43,8 +43,8 @@ route('GET', '/api/state', () => ({
 route('POST', '/api/devices', async ({ body }) => {
   if (!body.host) throw new HttpError(400, 'Host / IP is required');
   const dev = { id: id(), name: body.name || 'Pixel Clock', host: body.host.trim(), user: body.user || '', pass: body.pass || '', apps: [] };
-  const clock = getApp('clock');
-  dev.apps.push({ id: id(), type: 'clock', name: 'Clock', enabled: true, settings: defaults(clock) });
+  const stats = await new Awtrix(dev).stats().catch(() => null);
+  if (!stats?.zeropixel) dev.apps.push({ id: id(), type: 'clock', name: 'Clock', enabled: true, settings: defaults(getApp('clock')) });
   db().devices.push(dev); save();
   addRunner(dev);
   return publicDevice(dev);
@@ -158,7 +158,7 @@ route('POST', '/api/preview', async ({ body }) => {
 });
 
 // ---------------- notifications / webhook ----------------
-function notifyPayload(b) {
+function notifyPayload(b, kind = 'awtrix') {
   const icons = allIcons();
   const n = {};
   for (const k of ['text', 'color', 'sound', 'rtttl', 'duration', 'hold', 'rainbow', 'wakeup', 'stack', 'repeat', 'effect', 'progress', 'background', 'loopSound', 'scrollSpeed']) {
@@ -166,12 +166,11 @@ function notifyPayload(b) {
   }
   for (const k of ['duration', 'repeat', 'progress', 'scrollSpeed']) if (typeof n[k] === 'string') n[k] = +n[k];
   for (const k of ['hold', 'rainbow', 'wakeup', 'stack', 'loopSound']) if (typeof n[k] === 'string') n[k] = n[k] === 'true' || n[k] === '1';
-  if (b.icon) n.icon = icons[b.icon] ? iconToJpeg(icons[b.icon]) : b.icon;
+  if (b.icon) n.icon = icons[b.icon] ? (kind === 'zeropixel' ? icons[b.icon] : iconToJpeg(icons[b.icon])) : b.icon;
   return n;
 }
 async function sendNotify(devs, b) {
-  const payload = notifyPayload(b);
-  const res = await Promise.allSettled(devs.map(d => runner(d.id).client.notify(payload)));
+  const res = await Promise.allSettled(devs.map(d => { const r = runner(d.id); return r.client.notify(notifyPayload(b, r.status.kind)); }));
   return { sent: res.filter(r => r.status === 'fulfilled').length, failed: res.filter(r => r.status === 'rejected').length };
 }
 route('POST', '/api/notify', ({ body }) => sendNotify(db().devices, body));

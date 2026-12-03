@@ -1,15 +1,26 @@
 // Keeps each clock in sync: polls status, re-pushes apps after a reboot, runs every app on its schedule.
 import { Awtrix, frameToDraw, iconToJpeg } from './awtrix.js';
-import { getApp, makeCtx } from './apps/index.js';
+import { getApp, makeCtx, allIcons } from './apps/index.js';
 import { rasterNative, hex, toHex } from '../public/shared/pixel.js';
 import { db, save } from './store.js';
 
 const PREFIX = 'zp';
 export const devName = (app) => PREFIX + app.id;
 
-export function toPayload(result, app) {
+// kind: 'awtrix' (AWTRIX 3 firmware) or 'zeropixel' (ZeroPixel's own clock firmware)
+export function toPayload(result, app, kind = 'awtrix') {
   if (!result) return null;
   let p;
+  if (kind === 'zeropixel') {
+    if (result.frame) p = { pixels: result.frame.toArray ? result.frame.toArray() : result.frame };
+    else if (result.native) {
+      p = { ...result.native };
+      if (typeof p.icon === 'string') p.icon = allIcons()[p.icon] || p.icon;
+      if (typeof p.color === 'number') p.color = toHex(p.color);
+    } else return null;
+    if (app?.duration) p.duration = +app.duration;
+    return p;
+  }
   if (result.frame) {
     p = { draw: frameToDraw(result.frame.toArray ? result.frame.toArray() : result.frame), text: '' };
   } else if (result.native) {
@@ -56,6 +67,7 @@ class DeviceRunner {
       const stats = await this.client.stats();
       const rtt = Date.now() - t0;
       this.status.rtt = this.status.rtt ? Math.round(this.status.rtt * 0.7 + rtt * 0.3) : rtt;
+      this.status.kind = stats?.zeropixel ? 'zeropixel' : 'awtrix';
       this.status.stats = stats; this.status.online = true; this.status.lastSeen = Date.now(); this.status.error = null;
       if (!wasOnline || (stats.uptime ?? 0) < prevUptime) await this.syncAll();
     } catch (e) {
@@ -113,7 +125,7 @@ class DeviceRunner {
     try {
       const ctx = makeCtx(def, app.settings, now, s.state);
       const result = await def.render(ctx);
-      const payload = toPayload(result, app);
+      const payload = toPayload(result, app, this.status.kind);
       s.last = { pixels: toPixels(result), at: Date.now(), error: null, hidden: !payload };
       if (!this.status.online) return;
       if (!payload) {

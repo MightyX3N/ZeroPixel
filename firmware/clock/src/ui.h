@@ -16,7 +16,7 @@ const char UI_HTML[] PROGMEM = R"ZPUI(<!doctype html><html lang=en><head><meta c
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:var(--p2);border:1px solid var(--l);border-radius:9px;padding:7px 10px}
 .stat span{display:block;font-size:11px;color:var(--m)}.stat b{font-size:14px;font-variant-numeric:tabular-nums}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
-.btn{border:1px solid var(--l2);background:var(--p2);padding:8px 13px;border-radius:9px;cursor:pointer;white-space:nowrap}.btn:hover{border-color:#39425a}
+a.btn{color:inherit;text-decoration:none}.btn{border:1px solid var(--l2);background:var(--p2);padding:8px 13px;border-radius:9px;cursor:pointer;white-space:nowrap}.btn:hover{border-color:#39425a}
 .btn.pr{background:var(--a);color:#04110b;border-color:var(--a);font-weight:600}.btn.dn{color:var(--bad)}.btn.sm{padding:5px 9px;font-size:12.5px}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--l)}.tabs a{padding:9px 13px;color:var(--m);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
 .tabs a.on{color:var(--t);border-color:var(--a)}
