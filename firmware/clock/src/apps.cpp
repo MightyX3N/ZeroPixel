@@ -394,13 +394,18 @@ static String mmss(uint32_t ms, bool tenths = false) {
 static void drawTime(Canvas& c, const String& t, uint32_t col, int barPct, uint32_t barCol, bool paused) {
   Paint p; p.a = paused && (millis() / 500) % 2 ? scaleColor(col, 0.35f) : col;
   if (c.h > c.w) {
+    // standing: [hours], minutes, seconds, [tenths] stacked
     int colon = t.lastIndexOf(':');
-    String a = t.substring(0, colon), b = t.substring(colon + 1);
+    String a = t.substring(0, colon), b = t.substring(colon + 1), hrs;
+    int hc = a.indexOf(':');
+    if (hc >= 0) { hrs = a.substring(0, hc); a = a.substring(hc + 1); }
     int dot = b.indexOf('.');
-    drawTextCenter(c, a.length() > 2 ? a.substring(a.length() - 2) : a, 3, p);
-    if (a.length() > 2) { Paint d; d.a = scaleColor(col, 0.5f); drawTextCenter(c, a.substring(0, a.indexOf(':')), 0, d); }
-    drawTextCenter(c, dot >= 0 ? b.substring(0, dot) : b, 11, p);
-    if (dot >= 0) { Paint d; d.a = scaleColor(col, 0.5f); drawTextCenter(c, b.substring(dot + 1), 18, d); }
+    Paint d; d.a = scaleColor(col, 0.5f);
+    int y = hrs.length() ? 8 : 3;
+    if (hrs.length()) drawTextCenter(c, hrs, 1, d);
+    drawTextCenter(c, a, y, p);
+    drawTextCenter(c, dot >= 0 ? b.substring(0, dot) : b, y + 8, p);
+    if (dot >= 0) drawTextCenter(c, b.substring(dot + 1), y + 15, d);
     if (barPct >= 0) for (int i = 0; i < 8; i++) c.hline(2, 31 - i, 4, i < (barPct * 8 + 99) / 100 ? barCol : scaleColor(barCol, 0.12f));
     return;
   }
