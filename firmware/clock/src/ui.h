@@ -55,8 +55,8 @@ async function api(m,u,b){const r=await fetch(u,{method:m,headers:b?{'Content-Ty
 const post=(u,b)=>api('POST',u,b||{}).catch(e=>toast(e.message));
 function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),3000)}
 const hex=n=>'#'+(n&0xffffff).toString(16).padStart(6,'0');
-function leds(cv,px,s){cv.width=32*s;cv.height=8*s;const g=cv.getContext('2d');const p=s*.12,r=s*.24,w=s-2*p;
-for(let i=0;i<256;i++){const x=i%32,y=i/32|0,c=px?px[i]:0;g.fillStyle=c?hex(c):'#12151d';g.shadowBlur=c?s*.6:0;g.shadowColor=g.fillStyle;g.beginPath();g.roundRect(x*s+p,y*s+p,w,w,r);g.fill()}}
+function leds(cv,px,s,W=32,H=8){cv.width=W*s;cv.height=H*s;const g=cv.getContext('2d');const p=s*.12,r=s*.24,w=s-2*p;
+for(let i=0;i<W*H;i++){const x=i%W,y=i/W|0,c=px?px[i]:0;g.fillStyle=c?hex(c):'#12151d';g.shadowBlur=c?s*.6:0;g.shadowColor=g.fillStyle;g.beginPath();g.roundRect(x*s+p,y*s+p,w,w,r);g.fill()}}
 function icon(cv,px){cv.width=cv.height=8;const g=cv.getContext('2d'),im=g.createImageData(8,8);(px||[]).forEach((c,i)=>{if(c<0)return;im.data.set([c>>16&255,c>>8&255,c&255,255],i*4)});g.putImageData(im,0,0)}
 const COLOR=[['colorMode','Colour','select',[['solid','Solid'],['gradient','Gradient'],['rainbow','Rainbow']]],['color','Main colour','color'],['color2','Gradient end','color']];
 const TYPES={
@@ -68,6 +68,7 @@ countdown:['Countdown','Counts down to a date',[['target','Target','datetime'],[
 http:['HTTP / JSON value','Any value from a JSON API',[['url','URL','text'],['path','JSON path (e.g. data.amount)','text'],['template','Text ({value} = the value)','text'],['round','Round numbers','bool'],['every','Refresh (seconds)','number'],['icon','Icon','icon'],['color','Colour','color']]],
 minecraft:['Minecraft server','Players online (Java)',[['host','Host','text'],['port','Port','number'],['showMax','Show max players','bool'],['hideOffline','Hide when offline','bool'],['color','Colour','color']]],
 source:['Source game server','GMod / CS:S players',[['host','Host','text'],['port','Port','number'],['showMap','Show map','bool'],['countBots','Count bots','bool'],['hideOffline','Hide when offline','bool'],['icon','Icon','icon'],['color','Colour','color']]],
+candle:['Christmas candle','Calendar candle that burns down one mark a day',[['start','Starts (month-day)','text'],['days','Days','number'],['mode','Burning','select',[['step','One mark at midnight'],['smooth','Slowly through each day']]],['showNumber','Show today\'s number','bool'],['pine','Pine holder','bool'],['body','Candle colour','color'],['marks','Mark colour','color']]],
 sensor:['Sensor','Temperature, humidity or battery',[['which','Show','select',[['temp','Temperature'],['hum','Humidity'],['bat','Battery']]],['color','Colour','color']]]};
 const TZ=[['Europe/Copenhagen','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Berlin','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Stockholm','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Oslo','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Amsterdam','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Paris','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Madrid','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Rome','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Warsaw','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/London','GMT0BST,M3.5.0/1,M10.5.0'],['Europe/Dublin','GMT0IST,M3.5.0/1,M10.5.0'],['Europe/Lisbon','WET0WEST,M3.5.0/1,M10.5.0'],['Europe/Helsinki','EET-2EEST,M3.5.0/3,M10.5.0/4'],['Europe/Athens','EET-2EEST,M3.5.0/3,M10.5.0/4'],['Europe/Istanbul','<+03>-3'],['Europe/Moscow','MSK-3'],['America/New_York','EST5EDT,M3.2.0,M11.1.0'],['America/Chicago','CST6CDT,M3.2.0,M11.1.0'],['America/Denver','MST7MDT,M3.2.0,M11.1.0'],['America/Phoenix','MST7'],['America/Los_Angeles','PST8PDT,M3.2.0,M11.1.0'],['America/Anchorage','AKST9AKDT,M3.2.0,M11.1.0'],['Pacific/Honolulu','HST10'],['America/Sao_Paulo','<-03>3'],['America/Mexico_City','CST6'],['Asia/Dubai','<+04>-4'],['Asia/Kolkata','IST-5:30'],['Asia/Bangkok','<+07>-7'],['Asia/Shanghai','CST-8'],['Asia/Singapore','<+08>-8'],['Asia/Tokyo','JST-9'],['Asia/Seoul','KST-9'],['Australia/Perth','AWST-8'],['Australia/Brisbane','AEST-10'],['Australia/Sydney','AEST-10AEDT,M10.1.0,M4.1.0/3'],['Pacific/Auckland','NZST-12NZDT,M9.5.0,M4.1.0/3'],['Africa/Johannesburg','SAST-2'],['UTC','UTC0']];
 function field(k,l,t,o,v){
@@ -114,7 +115,7 @@ function gallery(){modal(`<div class=row><h3 style="margin:0">Add an app</h3><sp
 function editor(type,app){const [n,,fields]=TYPES[type]||[type,'',[]],c=app?app.cfg:{};
  modal(`<div class=row><h3 style="margin:0">${app?'Edit':'Add'} · ${n}</h3><span class=sp></span><button class="btn sm" data-x>&#10005;</button></div>
  <div class=form id=ef style="margin-top:12px"><div class=two><div class=f><label>Name</label><input type=text id=an value="${esc(app?app.name:n)}"></div><div class=f><label>Seconds on screen (0 = default)</label><input type=number id=ad value="${app?app.duration:0}"></div></div>
- ${fields.map(([k,l,t,o])=>field(k,l,t,o,c[k]??({h24:true,blink:true,weekday:true,showIcon:true,round:true,showMax:true,port:type==='source'?27015:25565,every:60,color:'#ffffff',color2:'#3d9bff',accent:'#ff3b30',style:'big',unit:'celsius',template:'{value}',lat:55.68,lon:12.57})[k])).join('')}
+ ${fields.map(([k,l,t,o])=>field(k,l,t,o,c[k]??({h24:true,blink:true,weekday:true,showIcon:true,round:true,showMax:true,port:type==='source'?27015:25565,every:60,color:'#ffffff',color2:'#3d9bff',accent:'#ff3b30',style:'big',unit:'celsius',template:'{value}',lat:55.68,lon:12.57,start:'12-01',days:24,mode:'step',showNumber:true,pine:true,body:'#f2eee4',marks:'#d01818'})[k])).join('')}
  <div class=row><span class=sp></span><button class=btn data-x>Cancel</button><button class="btn pr" id=sv>${app?'Save':'Add'}</button></div></div>`);
  const ef=$('#ef');wire(ef);
  const show=()=>{const v=collect(ef);const g=$('[data-f=color2]',ef);if(g)g.style.display=v.colorMode==='gradient'?'':'none'};ef.oninput=show;show();
@@ -132,7 +133,9 @@ function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.t
  <div class=f><label>Time zone</label><select id=tzs>${TZ.map(([n])=>`<option ${n===s.tzName?'selected':''}>${n}</option>`).join('')}<option value=custom ${tzKnown?'':'selected'}>Other (POSIX rule)</option></select></div>
  <div class=f id=tzc style="display:${tzKnown?'none':''}"><label>POSIX time zone rule</label><input type=text id=tzp class=mono value="${esc(s.tz)}"></div>
  ${field('appSeconds','Seconds per app','number',0,s.appSeconds)}
+ ${field('rotation','Orientation','select',[[0,'Horizontal'],[1,'Vertical (turned left)'],[2,'Vertical (turned right)'],[3,'Upside down']],s.rotation)}
  ${field('transition','Transition','select',[[0,'None'],[1,'Slide'],[2,'Fade']],s.transition)}
+ ${field('tempOffset','Temperature correction (°, the case warms the sensor)','number',0,s.tempOffset)}
  ${field('autoSwitch','Switch apps automatically','bool',0,s.autoSwitch)}
  ${field('autoBrightness','Automatic brightness (slider sets the maximum)','bool',0,s.autoBrightness)}
  ${field('sound','Sounds','bool',0,s.sound)}
@@ -143,7 +146,7 @@ function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.t
  <h3 style="margin-top:22px">Device</h3><div class=row><button class=btn id=rb>Restart clock</button></div>
  <p class=muted>Buttons: left/right switch apps · middle dismisses a notification · double-press middle shows the IP · hold middle turns the screen off/on.</p></div></div>`;
  $('#tzs').onchange=e=>$('#tzc').style.display=e.target.value==='custom'?'':'none';
- $('#ss').onclick=()=>{const v=collect($('#sf'));const n=$('#tzs').value;if(n==='custom'){v.tz=$('#tzp').value;v.tzName='custom'}else{v.tz=TZ.find(t=>t[0]===n)[1];v.tzName=n}v.transition=+v.transition;post('/api/settings',v).then(()=>{toast('Saved');load()})};
+ $('#ss').onclick=()=>{const v=collect($('#sf'));const n=$('#tzs').value;if(n==='custom'){v.tz=$('#tzp').value;v.tzName='custom'}else{v.tz=TZ.find(t=>t[0]===n)[1];v.tzName=n}v.transition=+v.transition;v.rotation=+v.rotation;post('/api/settings',v).then(()=>{toast('Saved');load()})};
  $('#sw').onclick=()=>{const v=collect($('#wf'));if(!v.ssid)return toast('Enter the network name');post('/api/wifi',v);toast('Restarting…')};
  $('#rb').onclick=()=>{if(confirm('Restart the clock?'))post('/api/reboot')}}
 function renderUpdate(){$('#body').innerHTML=`<div class=card><h3>Update the firmware</h3><p class=muted>Running v${esc(S.stats.version)}. Get the newest <span class=mono>zeropixel-clock.bin</span> from the <a style="color:var(--a)" href="https://github.com/MightyX3N/ZeroPixel/releases/tag/firmware-latest" target=_blank>firmware-latest release</a>. Settings and apps are kept.</p>
@@ -151,7 +154,7 @@ function renderUpdate(){$('#body').innerHTML=`<div class=card><h3>Update the fir
  $('#go').onclick=()=>{const f=$('#fw').files[0];if(!f)return;const x=new XMLHttpRequest(),d=new FormData();d.append('firmware',f);
  x.upload.onprogress=e=>$('#pg').value=e.loaded/e.total*100;x.onload=()=>{$('#res').textContent=x.status===200?'Done — the clock is restarting.':x.responseText;if(x.status===200)setTimeout(()=>location.reload(),9000)};
  x.onerror=()=>$('#res').textContent='Upload failed, try again.';x.open('POST','/update');x.send(d)}}
-let busy=false;setInterval(async()=>{if(busy||document.hidden)return;busy=true;try{leds($('#led'),await api('GET','/api/screen'),16)}catch{}busy=false},300);
+let busy=false;setInterval(async()=>{if(busy||document.hidden)return;busy=true;try{const v=await api('GET','/api/view');leds($('#led'),v.px,v.w<v.h?9:16,v.w,v.h)}catch{}busy=false},300);
 setInterval(()=>{if(!$('#modal.open')&&tab!=='settings'&&tab!=='notify')load().catch(()=>{})},5000);
 (async()=>{leds($('#led'),null,16);ICONS=await api('GET','/api/icons').catch(()=>({}));await load()})();
 </script></body></html>)ZPUI";

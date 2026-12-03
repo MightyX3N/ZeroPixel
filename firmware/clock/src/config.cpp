@@ -6,6 +6,11 @@
 #include <esp_partition.h>
 
 Settings settings;
+int LW = MW, LH = MH;
+void applyRotation() {
+  bool v = settings.rotation == 1 || settings.rotation == 2;
+  LW = v ? MH : MW; LH = v ? MW : MH;
+}
 std::vector<App*> apps;
 
 static bool useFs = false;
@@ -27,6 +32,7 @@ const char* defaultAppConfig(const String& t) {
   if (t == "http") return R"({"url":"","path":"","template":"{value}","round":true,"every":60,"icon":"globe","color":"#ffffff"})";
   if (t == "minecraft") return R"({"host":"","port":25565,"showMax":true,"hideOffline":false,"color":"#5cff7a"})";
   if (t == "source") return R"({"host":"","port":27015,"showMap":false,"countBots":false,"hideOffline":false,"icon":"gamepad","color":"#ffffff"})";
+  if (t == "candle") return R"({"start":"12-01","days":24,"mode":"step","showNumber":true,"pine":true,"body":"#f2eee4","marks":"#d01818"})";
   if (t == "sensor") return R"({"which":"temp","color":"#ffffff"})";
   return "{}";
 }
@@ -59,6 +65,7 @@ static void toJson(JsonDocument& d) {
   s["autoBrightness"] = settings.autoBrightness; s["appSeconds"] = settings.appSeconds;
   s["autoSwitch"] = settings.autoSwitch; s["transition"] = settings.transition;
   s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
+  s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset;
   JsonArray arr = d["apps"].to<JsonArray>();
   for (App* a : apps) appToJson(a, arr.add<JsonObject>(), false);
   JsonObject ic = d["icons"].to<JsonObject>();
@@ -77,6 +84,8 @@ static void fromJson(JsonDocument& d) {
   settings.transition = s["transition"] | settings.transition;
   settings.sound = s["sound"] | settings.sound;
   settings.nasUrl = s["nasUrl"] | "";
+  settings.rotation = s["rotation"] | 0;
+  settings.tempOffset = s["tempOffset"] | 0.0f;
   for (App* a : apps) delete a;
   apps.clear();
   for (JsonObjectConst o : d["apps"].as<JsonArrayConst>()) apps.push_back(appFromJson(o));
@@ -114,6 +123,7 @@ void loadConfig() {
   }
   if (ok) fromJson(d);
   if (apps.empty()) defaults();
+  applyRotation();
 }
 
 static void saveNow() {

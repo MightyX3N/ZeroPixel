@@ -30,7 +30,8 @@ static void statsTo(JsonObject o) {
   o["zeropixel"] = true; o["version"] = ZP_VERSION; o["name"] = settings.name;
   o["bat"] = batteryPercent; o["bat_raw"] = batteryRaw;
   o["wifi_signal"] = WiFi.RSSI(); o["ip_address"] = WiFi.localIP().toString();
-  if (hasSensor) { o["temp"] = roundf(sensorTemp * 10) / 10; o["hum"] = (int)roundf(sensorHum); }
+  o["rotation"] = settings.rotation;
+  if (hasSensor) { o["temp"] = roundf((sensorTemp + settings.tempOffset) * 10) / 10; o["hum"] = (int)roundf(sensorHum); }
   o["lux"] = ldrRaw; o["uptime"] = millis() / 1000; o["matrix"] = screenOn; o["app"] = currentAppName;
   o["bri"] = settings.brightness; o["ram"] = ESP.getFreeHeap(); o["timeSynced"] = timeValid(); o["time"] = (long)time(nullptr);
 }
@@ -40,6 +41,7 @@ static void settingsTo(JsonObject s) {
   s["tz"] = settings.tz; s["tzName"] = settings.tzName; s["brightness"] = settings.brightness;
   s["autoBrightness"] = settings.autoBrightness; s["appSeconds"] = settings.appSeconds; s["autoSwitch"] = settings.autoSwitch;
   s["transition"] = settings.transition; s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
+  s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset;
   // AWTRIX names, for the NAS app's brightness controls
   s["BRI"] = settings.brightness; s["ABRI"] = settings.autoBrightness; s["ATIME"] = settings.appSeconds; s["ATRANS"] = settings.autoSwitch;
 }
@@ -61,6 +63,8 @@ static void applySettings(JsonObjectConst s) {
   if (!s["transition"].isNull()) settings.transition = s["transition"].as<int>();
   if (!s["sound"].isNull()) settings.sound = s["sound"];
   if (s["nasUrl"].is<const char*>()) settings.nasUrl = s["nasUrl"].as<const char*>();
+  if (!s["rotation"].isNull()) { settings.rotation = constrain(s["rotation"].as<int>(), 0, 3); applyRotation(); }
+  if (!s["tempOffset"].isNull()) settings.tempOffset = s["tempOffset"].as<float>();
   if (tzChanged) configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com", "time.cloudflare.com");
   saveConfigSoon();
 }
@@ -171,6 +175,14 @@ void webBegin() {
     String s; s.reserve(2400); s = "[";
     for (int i = 0; i < MW * MH; i++) { if (i) s += ','; s += String(screenFrame[i]); }
     s += "]";
+    cors(); server.send(200, "application/json", s);
+  });
+  server.on("/api/view", HTTP_GET, [] {  // the screen as the apps drew it (upright, also in vertical mode)
+    extern uint32_t viewFrame[]; extern int viewW, viewH;
+    String s; s.reserve(2400);
+    s = "{\"w\":" + String(viewW) + ",\"h\":" + String(viewH) + ",\"px\":[";
+    for (int i = 0; i < viewW * viewH; i++) { if (i) s += ','; s += String(viewFrame[i]); }
+    s += "]}";
     cors(); server.send(200, "application/json", s);
   });
   server.on("/api/loop", HTTP_GET, [] {

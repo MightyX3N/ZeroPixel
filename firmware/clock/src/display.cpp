@@ -4,7 +4,9 @@
 #include <WiFi.h>
 
 static CRGB leds[MW * MH];
-uint32_t screenFrame[MW * MH];
+uint32_t screenFrame[MW * MH];   // physical, as on the LEDs
+uint32_t viewFrame[MW * MH];     // logical, as the apps drew it
+int viewW = MW, viewH = MH;
 String currentAppName;
 bool screenOn = true;
 
@@ -17,6 +19,7 @@ static uint32_t activeSince = 0, activeWant = 0;
 static String current;
 static uint32_t shownAt = 0, wantMs = 0;
 static Canvas prevFrame;
+static bool lastRaw = false;
 static uint32_t transitionAt = 0;
 static const uint32_t TRANSITION_MS = 350;
 
@@ -50,7 +53,8 @@ static std::vector<Entry> rotation() {
   return out;
 }
 static void startTransition(const String& key) {
-  memcpy(prevFrame.px, screenFrame, sizeof(screenFrame));
+  memcpy(prevFrame.px, viewFrame, sizeof(viewFrame));
+  prevFrame.w = viewW; prevFrame.h = viewH; prevFrame.raw = lastRaw;
   transitionAt = settings.transition ? millis() : 0;
   current = key; shownAt = millis(); wantMs = 0;
 }
@@ -120,10 +124,28 @@ static uint8_t currentBrightness() {
   return constrain((int)b, 2, 255);
 }
 
+// logical (x, y) -> physical position on the 32x8 matrix for the chosen rotation
+static void toPhysical(int x, int y, int& px, int& py) {
+  switch (settings.rotation) {
+    case 1: px = y; py = MH - 1 - x; break;            // vertical, turned left
+    case 2: px = MW - 1 - y; py = x; break;            // vertical, turned right
+    case 3: px = MW - 1 - x; py = MH - 1 - y; break;   // upside down
+    default: px = x; py = y;
+  }
+}
 static void push(const Canvas& c) {
-  memcpy(screenFrame, c.px, sizeof(screenFrame));
+  lastRaw = c.raw;
+  memcpy(viewFrame, c.px, sizeof(viewFrame));
+  viewW = c.w; viewH = c.h;
+  if (c.raw || (c.w == MW && settings.rotation == 0)) memcpy(screenFrame, c.px, sizeof(screenFrame));
+  else {
+    for (int y = 0; y < c.h; y++) for (int x = 0; x < c.w; x++) {
+      int px, py; toPhysical(x, y, px, py);
+      if (px >= 0 && px < MW && py >= 0 && py < MH) screenFrame[py * MW + px] = c.px[y * c.w + x];
+    }
+  }
   for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) {
-    uint32_t v = c.px[y * MW + x];
+    uint32_t v = screenFrame[y * MW + x];
     leds[XY(x, y)] = CRGB((v >> 16) & 255, (v >> 8) & 255, v & 255);
   }
   FastLED.setBrightness(screenOn ? currentBrightness() : 0);
@@ -139,16 +161,21 @@ void displayLoop() {
 
   if (updatePct >= 0) {
     Paint p; p.a = 0x3D9BFF;
-    drawTextCenter(c, String(updatePct) + "%", 1, p);
-    c.hline(0, 7, MW * updatePct / 100, 0x3D9BFF);
+    if (vertical()) {
+      drawTextCenter(c, String(updatePct), 2, p);
+      for (int i = 0; i < c.h - 10; i++) if (i < (c.h - 10) * updatePct / 100) c.hline(2, c.h - 1 - i, 4, 0x3D9BFF);
+    } else {
+      drawTextCenter(c, String(updatePct) + "%", 1, p);
+      c.hline(0, 7, MW * updatePct / 100, 0x3D9BFF);
+    }
     push(c); return;
   }
   if (messageUntil && (int32_t)(millis() - messageUntil) < 0) {
     Paint p; p.a = messageColor; uint32_t want = 0;
     int tw = textWidth(message);
-    if (tw <= MW) drawTextCenter(c, message, 1, p);
+    if (vertical()) vText(c, nullptr, message, p, millis() - messageAt, want);
+    else if (tw <= MW) drawTextCenter(c, message, 1, p);
     else drawText(c, message, MW - (int)((millis() - messageAt) / 55) % (MW + tw + 4), 1, p);
-    (void)want;
     push(c); return;
   }
 
@@ -164,15 +191,16 @@ void displayLoop() {
     Paint p; p.a = active->color; p.mode = active->rainbow ? 2 : 0; p.shift = (millis() - activeSince) / 60;
     uint32_t shown = millis() - activeSince, want = 0;
     int x0 = active->hasIcon ? 9 : 0, tw = textWidth(active->text);
-    if (tw <= MW - x0) drawTextCenter(c, active->text, 1, p, 0, x0, MW);
+    if (vertical()) vText(c, active->hasIcon ? active->icon : nullptr, active->text, p, shown, want, active->progress);
+    else if (tw <= MW - x0) drawTextCenter(c, active->text, 1, p, 0, x0, MW);
     else {
       int cycle = (MW - x0) + tw + 4;
       drawText(c, active->text, MW - (int)(shown / 55) % cycle, 1, p);
       want = cycle * 55 + 300;
       if (active->hasIcon) c.rect(0, 0, 9, MH, 0);
     }
-    if (active->hasIcon) c.icon(active->icon);
-    if (active->progress >= 0) { c.hline(x0, 7, MW - x0, 0x222222); c.hline(x0, 7, (MW - x0) * active->progress / 100, 0x2BD96B); }
+    if (!vertical() && active->hasIcon) c.icon(active->icon);
+    if (!vertical() && active->progress >= 0) { c.hline(x0, 7, MW - x0, 0x222222); c.hline(x0, 7, (MW - x0) * active->progress / 100, 0x2BD96B); }
     push(c);
     if (!active->hold && shown > max(active->durationMs, want)) { delete active; active = nullptr; }
     return;
@@ -187,7 +215,8 @@ void displayLoop() {
   auto r = rotation();
   if (r.empty()) {
     Paint p; p.a = 0x5B6377;
-    drawTextCenter(c, "NO APPS", 1, p);
+    if (vertical()) { drawTextCenter(c, "NO", 10, p); drawTextCenter(c, "APP", 17, p); }
+    else drawTextCenter(c, "NO APPS", 1, p);
     push(c); return;
   }
   int idx = -1;
@@ -212,17 +241,25 @@ void displayLoop() {
     else {
       float f = t / (float)TRANSITION_MS;
       f = f * f * (3 - 2 * f);
-      Canvas out; out.clear();
-      if (settings.transition == 2) {
+      Canvas out; out.clear(); out.raw = c.raw;
+      bool same = prevFrame.w == c.w && prevFrame.raw == c.raw;
+      if (!same) { /* rotation changed or a raw frame: no transition */ }
+      else if (settings.transition == 2) {
         for (int i = 0; i < MW * MH; i++) out.px[i] = mixColor(prevFrame.px[i], c.px[i], f);
-      } else {
-        int off = (int)(f * MW);
-        for (int y = 0; y < MH; y++) for (int x = 0; x < MW; x++) {
+      } else if (c.w >= c.h || c.raw) {
+        int off = (int)(f * c.w);
+        for (int y = 0; y < c.h; y++) for (int x = 0; x < c.w; x++) {
           int sx = x + off;
-          out.px[y * MW + x] = sx < MW ? prevFrame.px[y * MW + sx] : c.px[y * MW + sx - MW];
+          out.px[y * c.w + x] = sx < c.w ? prevFrame.px[y * c.w + sx] : c.px[y * c.w + sx - c.w];
+        }
+      } else {  // vertical: slide up
+        int off = (int)(f * c.h);
+        for (int y = 0; y < c.h; y++) for (int x = 0; x < c.w; x++) {
+          int sy = y + off;
+          out.px[y * c.w + x] = sy < c.h ? prevFrame.px[sy * c.w + x] : c.px[(sy - c.h) * c.w + x];
         }
       }
-      push(out); return;
+      if (same) { push(out); return; }
     }
   }
   push(c);

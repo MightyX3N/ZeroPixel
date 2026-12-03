@@ -26,6 +26,7 @@ static Paint paintFrom(JsonObjectConst cfg, uint32_t shift = 0) {
 // Icon + text. Static and centred when it fits, scrolling from the right when it doesn't.
 static void iconText(Canvas& c, const int32_t* icon, const String& text, const Paint& p, uint32_t shownMs, uint32_t& wantMs,
                      int progress = -1, uint32_t pc = 0x2BD96B, uint32_t pbg = 0x222222) {
+  if (vertical()) return vText(c, icon, text, p, shownMs, wantMs, progress, pc, pbg);
   int x0 = icon ? 9 : 0, tw = textWidth(text);
   if (tw <= MW - x0) {
     drawTextCenter(c, text, 1, p, 0, x0, MW);
@@ -61,6 +62,19 @@ static void drawClock(App* a, Canvas& c) {
   bool colonOn = !blink || tv.tv_usec < 500000;
   String colon = colonOn ? ":" : " ";
   int wd = (t.tm_wday + 6) % 7;
+  if (vertical()) {
+    // stacked: hours, blinking dot, minutes, seconds bar, day of month, weekday
+    drawTextCenter(c, h24 ? pad2(h) : String(h), 1, p);
+    if (colonOn) { c.set(3, 7, p.at(3)); c.set(4, 7, p.at(4)); }
+    drawTextCenter(c, pad2(t.tm_min), 9, p);
+    c.hline(0, 15, 8, scaleColor(accent, 0.18f));
+    c.hline(0, 15, (8 * (t.tm_sec + 1)) / 60, accent);
+    Paint dim; dim.a = scaleColor(p.a, 0.55f);
+    drawTextCenter(c, pad2(t.tm_mday), 18, dim);
+    Paint ac; ac.a = accent;
+    drawTextCenter(c, String(DAYS[wd]).substring(0, 2), 25, ac);
+    return;
+  }
   auto bar = [&]() {
     for (int i = 0; i < 7; i++) c.hline(2 + i * 4, 7, 3, i == wd ? accent : scaleColor(p.a, 0.22f));
   };
@@ -93,6 +107,16 @@ static void drawDate(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
   if (!timeValid()) { drawTextCenter(c, "--.--", 1, Paint{}); return; }
   time_t now = time(nullptr); struct tm t; localtime_r(&now, &t);
   String f = k["format"] | "dmon", s;
+  if (vertical()) {
+    Paint p = paintFrom(k), ac; ac.a = 0xFF3B30;
+    Paint dim; dim.a = scaleColor(p.at(0), 0.55f);
+    drawTextCenter(c, String(DAYS[(t.tm_wday + 6) % 7]).substring(0, 2), 2, ac);
+    c.hline(1, 8, 6, scaleColor(0xFF3B30, 0.4f));
+    drawTextCenter(c, pad2(t.tm_mday), 11, p);
+    drawTextCenter(c, pad2(t.tm_mon + 1), 18, dim);
+    drawTextCenter(c, pad2((t.tm_year + 1900) % 100), 25, dim);
+    return;
+  }
   if (f == "dm") s = pad2(t.tm_mday) + "." + pad2(t.tm_mon + 1);
   else if (f == "md") s = pad2(t.tm_mon + 1) + "/" + pad2(t.tm_mday);
   else if (f == "wd") s = String(DAYS[(t.tm_wday + 6) % 7]) + " " + pad2(t.tm_mday);
@@ -127,12 +151,94 @@ static void drawCountdown(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs)
   iconText(c, icon, s, p, shownMs, wantMs);
 }
 
+// ---- Christmas calendar candle: burns down one mark a day ----
+static uint32_t flick(uint32_t seed) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
+
+static void drawCandle(App* a, Canvas& c) {
+  JsonObjectConst k = a->cfg.as<JsonObjectConst>();
+  int days = constrain(k["days"] | 24, 1, 24);
+  uint32_t body = parseColor(k["body"], 0xF2EEE4), mark = parseColor(k["marks"], 0xD01818);
+  bool smooth = String(k["mode"] | "step") == "smooth", showNum = k["showNumber"] | true, pine = k["pine"] | true;
+  // where we are: before the start, burning (day 1..days), or burnt down
+  float remaining = days; int dayNum = 0; bool lit = false;
+  if (timeValid()) {
+    time_t now = time(nullptr); struct tm t; localtime_r(&now, &t);
+    int sm = 12, sd = 1;
+    sscanf(k["start"] | "12-01", "%d-%d", &sm, &sd);
+    struct tm st = {}; st.tm_year = t.tm_year; st.tm_mon = sm - 1; st.tm_mday = sd; st.tm_isdst = -1;
+    time_t start = mktime(&st);
+    double el = difftime(now, start) / 86400.0;
+    if (el >= 0 && el < days) {
+      dayNum = (int)el + 1; lit = true;
+      remaining = smooth ? days - el : days - dayNum + 1;
+    } else if (el >= days) { remaining = 0; dayNum = days; }
+  }
+  int whole = (int)ceilf(remaining - 0.001f);
+  float frac = remaining - (whole - 1);  // how much of the top mark is left (smooth mode)
+  uint32_t seed = flick(millis() / 110 + 7);
+  auto stripe = [&](int day, int i) {  // red ribbon zig-zag: one mark per day
+    return ((day + i) % 4 == 0) ? mark : body;
+  };
+
+  if (vertical()) {
+    // holder
+    if (pine) {
+      for (int x = 0; x < 8; x++) { c.set(x, 30, (x % 3) ? 0x1E7A32 : 0x2FA84A); c.set(x, 31, 0x14551F); }
+      c.set(1, 29, 0x2FA84A); c.set(6, 29, 0x1E7A32); c.set(2, 30, 0xE02020); c.set(5, 31, 0xE02020);
+    } else c.hline(1, 30, 6, 0xB08D57);
+    int bottom = pine ? 29 : 29;
+    for (int i = 0; i < whole; i++) {
+      int y = bottom - 1 - i, day = days - i;  // bottom row is the last day
+      float f = (i == whole - 1 && smooth) ? constrain(frac, 0.3f, 1.0f) : 1.0f;
+      for (int x = 2; x < 6; x++) c.set(x, y, scaleColor(stripe(day, x), f));
+    }
+    int top = bottom - 1 - whole;  // first empty row above the body
+    if (whole > 0) c.set(3, top, 0x302018);  // wick
+    if (lit && whole > 0) {
+      int fy = top - 1;
+      c.set(3, fy, 0xFFE070); c.set(4, fy, 0xFFB000);
+      c.set(2, fy, 0x401800); c.set(5, fy, 0x401800);
+      c.set(3 + (seed & 1), fy - 1, 0xFFC040); c.set(4 - (seed & 1), fy - 1, 0xFF8000);
+      c.set(3 + ((seed >> 1) & 1), fy - 2, 0xFF6000);
+      if (seed & 4) c.set(3 + ((seed >> 3) & 1), fy - 3, 0x902800);
+    }
+    if (showNum && dayNum && top - 5 >= 6) {
+      Paint p; p.a = mark;
+      drawTextCenter(c, String(dayNum), 1, p);
+    }
+    return;
+  }
+  // horizontal: candle lying down, flame at the right end
+  int x0 = 0;
+  if (pine) { for (int y = 1; y < 7; y++) c.set(0, y, (y % 2) ? 0x1E7A32 : 0x2FA84A); c.set(1, 2, 0xE02020); c.set(1, 5, 0x2FA84A); x0 = 2; }
+  for (int i = 0; i < whole; i++) {
+    int x = x0 + i, day = days - i;
+    float f = (i == whole - 1 && smooth) ? constrain(frac, 0.3f, 1.0f) : 1.0f;
+    for (int y = 2; y < 6; y++) c.set(x, y, scaleColor(stripe(day, y), f));
+  }
+  int wx = x0 + whole;
+  if (whole > 0) { c.set(wx, 3, 0x302018); c.set(wx, 4, 0x302018); }
+  if (lit && whole > 0) {
+    c.set(wx + 1, 3, 0xFFE070); c.set(wx + 1, 4, 0xFFB000);
+    c.set(wx + 2, 3 + (seed & 1), 0xFFC040); c.set(wx + 2, 4 - (seed & 1), 0xFF8000);
+    c.set(wx + 3, 3 + ((seed >> 1) & 1), 0xFF6000);
+    if (seed & 4) c.set(wx + 4, 3 + ((seed >> 3) & 1), 0x902800);
+    c.set(wx + 1, 2, 0x401800); c.set(wx + 1, 5, 0x401800);
+  }
+  if (showNum && dayNum) {
+    String n = String(dayNum);
+    int nx = MW - textWidth(n);
+    if (nx > wx + 5) { Paint p; p.a = mark; drawText(c, n, nx, 1, p); }
+  }
+}
+
 void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
   JsonObjectConst k = a->cfg.as<JsonObjectConst>();
   const String& t = a->type;
   if (t == "clock") return drawClock(a, c);
   if (t == "date") return drawDate(a, c, shownMs, wantMs);
   if (t == "countdown") return drawCountdown(a, c, shownMs, wantMs);
+  if (t == "candle") return drawCandle(a, c);
   if (t == "text") return iconText(c, findIcon(k["icon"] | ""), k["text"] | "", paintFrom(k, shownMs / 60), shownMs, wantMs);
   if (t == "sensor") {
     String w = k["which"] | "temp", s;
@@ -140,7 +246,7 @@ void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
     if (w == "bat") s = String(batteryPercent) + "%";
     else if (!hasSensor) s = "N/A";
     else if (w == "hum") s = String((int)roundf(sensorHum)) + "%";
-    else s = String((int)roundf(sensorTemp)) + "°";
+    else s = String((int)roundf(sensorTemp + settings.tempOffset)) + "°";
     return iconText(c, nullptr, s, p, shownMs, wantMs);
   }
   // fetched apps: weather, http, minecraft, source
@@ -152,7 +258,7 @@ void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
 }
 
 void renderPushed(PushedApp* pa, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
-  if (pa->frame) { memcpy(c.px, pa->px, sizeof(c.px)); return; }
+  if (pa->frame) { memcpy(c.px, pa->px, sizeof(c.px)); c.raw = true; c.w = MW; c.h = MH; return; }
   Paint p; p.a = pa->color; p.mode = pa->rainbow ? 2 : 0; p.shift = shownMs / 60;
   iconText(c, pa->hasIcon ? pa->icon : nullptr, pa->text, p, shownMs, wantMs, pa->progress, pa->progressColor, pa->progressBg);
 }

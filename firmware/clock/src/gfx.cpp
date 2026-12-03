@@ -79,7 +79,54 @@ int drawText(Canvas& c, const String& s, int x, int y, const Paint& p, int font)
   return cx - x - 1;
 }
 void drawTextCenter(Canvas& c, const String& s, int y, const Paint& p, int font, int x0, int x1) {
+  if (x1 < 0) x1 = c.w;
   drawText(c, s, x0 + (x1 - x0 - textWidth(s, font)) / 2, y, p, font);
+}
+
+// Split text into lines no wider than `width`: words first, long words cut into pieces.
+static std::vector<String> wrapLines(const String& text, int width) {
+  std::vector<String> out;
+  String word;
+  auto flushWord = [&]() {
+    if (!word.length()) return;
+    String piece;
+    for (size_t i = 0; i < word.length(); i++) {
+      String next = piece + word[i];
+      // keep UTF-8 pairs together (°)
+      if ((uint8_t)word[i] == 0xC2 && i + 1 < word.length()) { next += word[i + 1]; i++; }
+      if (piece.length() && textWidth(next) > width) { out.push_back(piece); piece = next.substring(piece.length()); }
+      else piece = next;
+    }
+    if (piece.length()) out.push_back(piece);
+    word = "";
+  };
+  for (size_t i = 0; i < text.length(); i++) {
+    if (text[i] == ' ' || text[i] == '\n') flushWord(); else word += text[i];
+  }
+  flushWord();
+  return out;
+}
+
+void vText(Canvas& c, const int32_t* icon, const String& text, const Paint& p, uint32_t shownMs, uint32_t& wantMs, int progress, uint32_t pc, uint32_t pbg) {
+  int y0 = icon ? 9 : 0, area = c.h - y0 - (progress >= 0 ? 2 : 0);
+  auto lines = wrapLines(text, c.w);
+  int total = lines.size() * 6 - 1;
+  int y;
+  if (total <= area) y = y0 + (area - total) / 2;
+  else {
+    const int stepMs = 80;
+    int cycle = area + total + 4;
+    int off = (shownMs / stepMs) % cycle;
+    y = c.h - off;
+    wantMs = max<uint32_t>(wantMs, (uint32_t)cycle * stepMs + 300);
+  }
+  for (auto& l : lines) { drawTextCenter(c, l, y, p); y += 6; }
+  if (icon) { c.rect(0, 0, c.w, 9, 0); c.icon(icon, (c.w - 8) / 2, 0); }
+  if (progress >= 0) {
+    c.rect(0, c.h - 2, c.w, 2, 0);
+    c.hline(0, c.h - 1, c.w, pbg);
+    c.hline(0, c.h - 1, c.w * constrain(progress, 0, 100) / 100, pc);
+  }
 }
 
 const int32_t* findIcon(const String& name) {

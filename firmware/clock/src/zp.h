@@ -22,10 +22,16 @@
 #define MH 8
 
 // ---------- canvas ----------
+// Logical screen size: 32x8 horizontally, 8x32 when the clock stands on its side.
+extern int LW, LH;
+inline bool vertical() { return LW < LH; }
 struct Canvas {
   uint32_t px[MW * MH];
+  int w, h;
+  bool raw = false;  // already in physical layout (a 32x8 frame sent by the NAS): not rotated
+  Canvas() : w(LW), h(LH) {}
   void clear() { memset(px, 0, sizeof(px)); }
-  void set(int x, int y, uint32_t c) { if (x >= 0 && x < MW && y >= 0 && y < MH) px[y * MW + x] = c; }
+  void set(int x, int y, uint32_t c) { if (x >= 0 && x < w && y >= 0 && y < h) px[y * w + x] = c; }
   void rect(int x, int y, int w, int h, uint32_t c) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) set(x + i, y + j, c); }
   void hline(int x, int y, int w, uint32_t c) { rect(x, y, w, 1, c); }
   void icon(const int32_t* p, int x = 0, int y = 0) {
@@ -45,7 +51,9 @@ struct Paint {
 // text drawing (font: 0 = small 3x5, 1 = big 5x7 digits)
 int textWidth(const String& s, int font = 0);
 int drawText(Canvas& c, const String& s, int x, int y, const Paint& p, int font = 0);
-void drawTextCenter(Canvas& c, const String& s, int y, const Paint& p, int font = 0, int x0 = 0, int x1 = MW);
+void drawTextCenter(Canvas& c, const String& s, int y, const Paint& p, int font = 0, int x0 = 0, int x1 = -1);
+// vertical layout: icon on top, text wrapped into short lines, scrolling up when it doesn't fit
+void vText(Canvas& c, const int32_t* icon, const String& text, const Paint& p, uint32_t shownMs, uint32_t& wantMs, int progress = -1, uint32_t pc = 0x2BD96B, uint32_t pbg = 0x222222);
 
 uint32_t parseColor(const char* s, uint32_t def = 0xFFFFFF);
 uint32_t parseColor(JsonVariantConst v, uint32_t def = 0xFFFFFF);
@@ -71,7 +79,10 @@ struct Settings {
   uint8_t transition = 1;  // 0 none, 1 slide, 2 fade
   bool sound = true;
   String nasUrl;
+  uint8_t rotation = 0;  // 0 horizontal, 1 vertical (turned left), 2 vertical (turned right), 3 upside down
+  float tempOffset = 0;
 };
+void applyRotation();
 extern Settings settings;
 
 // ---------- apps ----------
