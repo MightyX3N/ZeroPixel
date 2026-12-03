@@ -298,7 +298,7 @@ static void drawScoreboard(App* a, Canvas& c) {
 
 // ---- sand timer: an hourglass, no numbers ----
 static float sandProgress(App* a) {
-  uint32_t total = (uint32_t)max(0.1f, (float)(a->cfg["minutes"] | 5.0f)) * 60000UL;
+  uint32_t total = (uint32_t)(max(0.1f, (float)(a->cfg["minutes"] | 5.0f)) * 60000.0f);
   uint32_t el = a->elapsedMs + (a->running ? millis() - a->startMs : 0);
   if (a->running && el >= total) {
     a->running = false; a->elapsedMs = total; a->finishedAt = millis();
