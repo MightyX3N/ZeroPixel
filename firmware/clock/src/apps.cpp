@@ -254,6 +254,122 @@ static void drawCandle(App* a, Canvas& c) {
   }
 }
 
+// ---- scoreboard: 2-4 players, OK picks the player, left/right change the score ----
+String playingAppId;
+static const uint32_t PCOL[4] = {0xFF3B30, 0x3D9BFF, 0x2BD96B, 0xFFC400};
+static int nPlayers(App* a) { return constrain(a->cfg["players"] | 2, 2, 4); }
+static uint32_t playerColor(App* a, int i) { return parseColor(a->cfg["colors"][i], PCOL[i]); }
+static int getScore(App* a, int i) { return a->cfg["scores"][i] | 0; }
+static void setScore(App* a, int i, int v) {
+  if (!a->cfg["scores"].is<JsonArray>()) a->cfg["scores"].to<JsonArray>();
+  JsonArray s = a->cfg["scores"];
+  while (s.size() < 4) s.add(0);
+  s[i] = v;
+}
+void resetScores(App* a) { for (int i = 0; i < 4; i++) setScore(a, i, 0); a->sel = 0; saveConfigSoon(); }
+
+static void drawScoreboard(App* a, Canvas& c) {
+  int n = nPlayers(a);
+  bool playing = playingAppId == a->id;
+  int sel = playing ? a->sel % n : -1;
+  if (vertical()) {
+    int bh = c.h / n;
+    for (int i = 0; i < n; i++) {
+      int y0 = i * bh + (c.h - bh * n) / 2, ty = y0 + (bh - 5) / 2 - (bh > 8 ? 1 : 0);
+      uint32_t col = playerColor(a, i);
+      Paint p; p.a = col;
+      drawTextCenter(c, String(getScore(a, i)), ty, p);
+      c.hline(1, ty + 6, 6, i == sel ? col : scaleColor(col, 0.15f));
+    }
+    return;
+  }
+  for (int i = 0; i < n; i++) {
+    int x0 = i * MW / n, x1 = (i + 1) * MW / n;
+    uint32_t col = playerColor(a, i);
+    Paint p; p.a = col;
+    drawTextCenter(c, String(getScore(a, i)), 1, p, 0, x0, x1);
+    c.hline(x0 + 1, 7, x1 - x0 - 2, i == sel ? col : scaleColor(col, 0.15f));
+    if (i < n - 1) {  // divider between players
+      if (n == 2) { c.set(15, 2, 0x5B6377); c.set(16, 2, 0x5B6377); c.set(15, 4, 0x5B6377); c.set(16, 4, 0x5B6377); }
+      else { c.set(x1 - 1 + (n == 4 ? 0 : 0), 2, 0x3A4152); c.set(x1 - 1, 4, 0x3A4152); }
+    }
+  }
+}
+
+// ---- sand timer: an hourglass, no numbers ----
+static float sandProgress(App* a) {
+  uint32_t total = (uint32_t)max(0.1f, (float)(a->cfg["minutes"] | 5.0f)) * 60000UL;
+  uint32_t el = a->elapsedMs + (a->running ? millis() - a->startMs : 0);
+  if (a->running && el >= total) {
+    a->running = false; a->elapsedMs = total; a->finishedAt = millis();
+    if (settings.sound && (a->cfg["sound"] | true)) playRtttl("ding:d=8,o=6,b=160:c,e,g,c7,p,c,e,g,4c7");
+  }
+  return min(1.0f, el / (float)total);
+}
+
+static void drawSandTimer(App* a, Canvas& c) {
+  // geometry of an upright 8x32 hourglass; horizontally it lies on its side (x/y swapped)
+  static const uint8_t W[15] = {6, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4, 4, 2, 2, 2};  // inner width of rows 1..15 (top bulb + neck)
+  const int TOPROWS = 12;  // rows 1..12 hold sand; 13..15 and 16..18 are the neck
+  bool v = vertical();
+  auto put = [&](int x, int y, uint32_t col) { if (v) c.set(x, y, col); else c.set(y, x, col); };
+  uint32_t sand = parseColor(a->cfg["sand"], 0xFFCF6B), glass = 0x1C2A3C, wood = 0x8B5A2B;
+  float prog = sandProgress(a);
+  bool done = prog >= 1.0f;
+  if (done && a->finishedAt && millis() - a->finishedAt < 10000 && (millis() / 300) % 2) glass = 0x3D9BFF;  // flash when it runs out
+
+  int cap = 0; for (int r = 0; r < TOPROWS; r++) cap += W[r];
+  int top = (int)roundf(cap * (1 - prog)), bottom = cap - top;
+  // frame
+  for (int x = 0; x < 8; x++) { put(x, 0, wood); put(x, 31, wood); }
+  // glass outline and the top/bottom bulbs (bottom mirrors the top)
+  for (int r = 0; r < 15; r++) {
+    int w = W[r], xl = (8 - w) / 2, xr = xl + w - 1;
+    put(xl - 1, 1 + r, glass); put(xr + 1, 1 + r, glass);
+    put(xl - 1, 30 - r, glass); put(xr + 1, 30 - r, glass);
+  }
+  // column order for filling a row from the middle out
+  auto centerOut = [](int w, int k) { int c0 = (w - 1) / 2; if (!k) return c0; int st = (k + 1) / 2; return (k % 2) ? c0 + st : c0 - st; };
+  // sand left in the top rests on the neck; a part-filled row drains from the middle first
+  int left = top;
+  for (int r = TOPROWS - 1; r >= 0 && left > 0; r--) {
+    int w = W[r], xl = (8 - w) / 2, take = min(left, w);
+    for (int k = 0; k < take; k++) put(xl + centerOut(w, w - 1 - k), 1 + r, sand);
+    left -= take;
+  }
+  // sand in the bottom piles up from the floor, highest in the middle
+  left = bottom;
+  for (int r = 0; r < TOPROWS && left > 0; r++) {
+    int w = W[r], xl = (8 - w) / 2, take = min(left, w);
+    for (int k = 0; k < take; k++) put(xl + centerOut(w, k), 30 - r, sand);
+    left -= take;
+  }
+  // falling stream through the neck while running
+  if (a->running && top > 0) {
+    int phase = (millis() / 90) % 3;
+    for (int y = 13 + phase; y < 31 - (bottom / 6) - 1; y += 3) put(3 + (y % 2), y, scaleColor(sand, 0.8f));
+  }
+}
+
+bool isPlayApp(App* a) { return a->type == "scoreboard" || a->type == "sandtimer"; }
+
+void playInput(App* a, int ev) {
+  if (a->type == "scoreboard") {
+    int n = nPlayers(a);
+    a->sel %= n;
+    if (ev == 2) a->sel = (a->sel + 1) % n;
+    else { setScore(a, a->sel, constrain(getScore(a, a->sel) + (ev == 1 ? 1 : -1), 0, 99)); saveConfigSoon(); }
+  } else if (a->type == "sandtimer") {
+    if (ev == 2) {  // start / pause (or start again after it ran out)
+      if (a->running) { a->elapsedMs += millis() - a->startMs; a->running = false; }
+      else { if (sandProgress(a) >= 1.0f) a->elapsedMs = 0; a->startMs = millis(); a->running = true; a->finishedAt = 0; }
+    } else {  // left: refill, right: refill and start
+      a->elapsedMs = 0; a->finishedAt = 0;
+      a->running = ev == 1; a->startMs = millis();
+    }
+  }
+}
+
 void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
   JsonObjectConst k = a->cfg.as<JsonObjectConst>();
   const String& t = a->type;
@@ -261,6 +377,8 @@ void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs) {
   if (t == "date") return drawDate(a, c, shownMs, wantMs);
   if (t == "countdown") return drawCountdown(a, c, shownMs, wantMs);
   if (t == "candle") return drawCandle(a, c);
+  if (t == "scoreboard") return drawScoreboard(a, c);
+  if (t == "sandtimer") return drawSandTimer(a, c);
   if (t == "text") return iconText(c, findIcon(k["icon"] | ""), k["text"] | "", paintFrom(k, shownMs / 60), shownMs, wantMs);
   if (t == "sensor") {
     String w = k["which"] | "temp", s;

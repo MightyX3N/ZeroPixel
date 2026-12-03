@@ -103,6 +103,10 @@ struct App {
   String error;
   uint32_t lastFetch = 0;
   bool fetchedOnce = false;
+  // runtime state of the play-mode apps (scoreboard, sand timer)
+  int sel = 0;
+  bool running = false;
+  uint32_t startMs = 0, elapsedMs = 0, finishedAt = 0;
 };
 extern std::vector<App*> apps;
 
@@ -161,6 +165,10 @@ String newId();
 const char* defaultAppConfig(const String& type);
 
 // apps.cpp
+extern String playingAppId;           // app in play mode ("" = none)
+bool isPlayApp(App* a);              // scoreboard, sand timer: OK plays them
+void playInput(App* a, int ev);       // 0 left, 1 right, 2 ok
+void resetScores(App* a);
 void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs);
 void renderPushed(PushedApp* p, Canvas& c, uint32_t shownMs, uint32_t& wantMs);
 void fetchTask(void*);

@@ -13,7 +13,7 @@ void applyRotation() {
 }
 std::vector<App*> apps;
 std::vector<Folder*> folders;
-static bool seeded = false;
+static int seedVer = 0;  // which batch of built-in apps has been added
 
 static bool useFs = false;
 static uint32_t saveAt = 0;
@@ -35,6 +35,8 @@ const char* defaultAppConfig(const String& t) {
   if (t == "minecraft") return R"({"host":"","port":25565,"showMax":true,"hideOffline":false,"color":"#5cff7a"})";
   if (t == "source") return R"({"host":"","port":27015,"showMap":false,"countBots":false,"hideOffline":false,"icon":"gamepad","color":"#ffffff"})";
   if (t == "candle") return R"({"start":"12-01","days":24,"mode":"step","showNumber":true,"pine":true,"body":"#f2eee4","marks":"#d01818"})";
+  if (t == "scoreboard") return R"({"players":2,"scores":[0,0,0,0],"colors":["#ff3b30","#3d9bff","#2bd96b","#ffc400"],"names":["P1","P2","P3","P4"]})";
+  if (t == "sandtimer") return R"({"minutes":5,"sound":true,"sand":"#ffcf6b"})";
   if (t == "sensor") return R"({"which":"temp","color":"#ffffff"})";
   return "{}";
 }
@@ -72,7 +74,7 @@ static void toJson(JsonDocument& d) {
   s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
   s["rotation"] = settings.rotation; s["tempOffset"] = settings.tempOffset; s["idleSeconds"] = settings.idleSeconds;
   s["autoUpdate"] = settings.autoUpdate;
-  d["seeded"] = seeded;
+  d["seedVer"] = seedVer;
   JsonArray fa = d["folders"].to<JsonArray>();
   for (Folder* f : folders) { JsonObject o = fa.add<JsonObject>(); o["id"] = f->id; o["name"] = f->name; o["icon"] = f->icon; }
   JsonArray arr = d["apps"].to<JsonArray>();
@@ -97,7 +99,7 @@ static void fromJson(JsonDocument& d) {
   settings.tempOffset = s["tempOffset"] | 0.0f;
   settings.idleSeconds = s["idleSeconds"] | 30;
   settings.autoUpdate = s["autoUpdate"] | true;
-  seeded = d["seeded"] | false;
+  seedVer = d["seedVer"] | ((d["seeded"] | false) ? 1 : 0);
   for (Folder* f : folders) delete f;
   folders.clear();
   for (JsonObjectConst o : d["folders"].as<JsonArrayConst>()) folders.push_back(new Folder{o["id"] | "", o["name"] | "Folder", o["icon"] | "folder"});
@@ -130,11 +132,17 @@ static void seed() {
     for (App* a : apps) if (a->type == type && (!which || String(a->cfg["which"] | "") == which)) return true;
     return false;
   };
-  if (!has("sensor", "bat")) addApp("sensor", "Battery", false, "bat");
-  if (!has("sensor", "temp")) addApp("sensor", "Temperature", false, "temp");
-  if (!has("sensor", "hum")) addApp("sensor", "Humidity", false, "hum");
-  if (!has("candle", nullptr)) addApp("candle", "Christmas candle", false);
-  seeded = true;
+  if (seedVer < 1) {
+    if (!has("sensor", "bat")) addApp("sensor", "Battery", false, "bat");
+    if (!has("sensor", "temp")) addApp("sensor", "Temperature", false, "temp");
+    if (!has("sensor", "hum")) addApp("sensor", "Humidity", false, "hum");
+    if (!has("candle", nullptr)) addApp("candle", "Christmas candle", false);
+  }
+  if (seedVer < 2) {
+    if (!has("scoreboard", nullptr)) addApp("scoreboard", "Scoreboard", false)->inRotation = false;
+    if (!has("sandtimer", nullptr)) addApp("sandtimer", "Sand timer", false)->inRotation = false;
+  }
+  seedVer = 2;
   saveConfigSoon();
 }
 
@@ -155,7 +163,7 @@ void loadConfig() {
   }
   if (ok) fromJson(d);
   if (apps.empty()) defaults();
-  if (!seeded) seed();
+  if (seedVer < 2) seed();
   applyRotation();
 }
 

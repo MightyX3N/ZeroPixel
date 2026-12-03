@@ -152,6 +152,8 @@ static const char* typeIcon(App* a) {
   if (t == "minecraft") return "block";
   if (t == "source") return "gamepad";
   if (t == "candle") return "candle";
+  if (t == "scoreboard") return "score";
+  if (t == "sandtimer") return "hourglass";
   if (t == "text") return "bell";
   if (t == "sensor") { String w = a->cfg["which"] | "temp"; return w == "bat" ? "battery" : w == "hum" ? "drop" : "thermo"; }
   return "gear";
@@ -239,7 +241,35 @@ static std::vector<MItem> settingsMenu() {
   return v;
 }
 
+static App* findApp(const String& id) { for (App* a : apps) if (a->id == id) return a; return nullptr; }
+
+// Hold OK while playing a scoreboard / sand timer
+static std::vector<MItem> playMenu(App* a) {
+  std::vector<MItem> v;
+  MItem res; res.label = "RESUME"; res.icon = "play"; res.ok = [] { if (!menus.empty()) menus.pop_back(); };
+  v.push_back(res);
+  if (a->type == "scoreboard") {
+    v.push_back(numberItem("PLAYERS", "score", 2, 4, 1, "", [a] { return constrain(a->cfg["players"] | 2, 2, 4); },
+                           [a](int x) { a->cfg["players"] = x; a->sel = 0; }));
+    MItem rs; rs.label = "RESET"; rs.icon = "back"; rs.ok = [a] { resetScores(a); menus.clear(); showMessage("0 : 0", 0x3EE0A1, 1000); };
+    v.push_back(rs);
+  } else if (a->type == "sandtimer") {
+    v.push_back(numberItem("TIME", "hourglass", 1, 90, 1, "M", [a] { return (int)(a->cfg["minutes"] | 5.0f); },
+                           [a](int x) { a->cfg["minutes"] = x; a->elapsedMs = 0; a->running = false; a->finishedAt = 0; }));
+    v.push_back(cfgBool(a, "SOUND", "music", "sound", true));
+  }
+  String id = a->id;
+  MItem cyc; cyc.label = "CYCLE"; cyc.icon = "rotate"; cyc.toggle = true;
+  cyc.value = [id] { App* x = findApp(id); return x && x->inRotation ? String("ON") : String("OFF"); };
+  cyc.change = [id](int) { App* x = findApp(id); if (x) x->inRotation = !x->inRotation; saveConfigSoon(); };
+  v.push_back(cyc);
+  MItem ex; ex.label = "EXIT"; ex.icon = "back"; ex.ok = [] { menus.clear(); playingAppId = ""; };
+  v.push_back(ex);
+  return v;
+}
+
 static void openItem(const Item& it) {
+  if (it.kind == K_APP && isPlayApp(it.app)) { playingAppId = it.app->id; editing = false; beginTransition(1); return; }
   if (it.kind == K_FOLDER) { openFolder = it.f->id; auto l = listItems(openFolder); selKey = l.empty() ? "" : l[0].key; beginTransition(1); return; }
   if (it.kind == K_SETTINGS) { menus.push_back({settingsMenu, 0}); editing = false; beginTransition(1); return; }
   if (it.kind == K_APP) { App* a = it.app; menus.push_back({[a] { return appMenu(a); }, 0}); editing = false; beginTransition(1); return; }
@@ -267,6 +297,16 @@ void buttonEvent(int ev) {
   if (!screenOn) { screenOn = true; return; }
   if (active) { if (ev >= 2) { delete active; active = nullptr; } return; }
   if (idle) { idle = false; goHome(); beginTransition(1); return; }
+
+  if (playingAppId.length() && menus.empty()) {
+    App* a = findApp(playingAppId);
+    if (!a || !a->enabled) playingAppId = "";
+    else {
+      if (ev <= 2) playInput(a, ev);
+      else if (ev == 3) { String id = a->id; menus.push_back({[id] { App* x = findApp(id); return x ? playMenu(x) : std::vector<MItem>{}; }, 0}); editing = false; }
+      return;
+    }
+  }
 
   if (!menus.empty()) {
     Menu& m = menus.back();
@@ -310,7 +350,7 @@ bool switchTo(const String& name) {
   for (const String& f : where) {
     for (auto& it : listItems(f)) {
       if (it.key == name || (it.app && (it.app->id == name || it.app->name == name)) || (it.p && it.p->name == name)) {
-        menus.clear(); editing = false; idle = false; openFolder = f; selKey = it.key; lastInput = millis(); beginTransition(1);
+        menus.clear(); editing = false; idle = false; playingAppId = ""; openFolder = f; selKey = it.key; lastInput = millis(); beginTransition(1);
         return true;
       }
     }
@@ -513,10 +553,11 @@ void displayLoop() {
 
   uint32_t now = millis();
   // nobody touched it: close menus/folders after a while, then start cycling after the idle delay
-  if (!idle && (menus.size() || openFolder.length()) && now - lastInput > max<uint32_t>(60000, settings.idleSeconds * 1000UL)) {
+  bool playing = playingAppId.length() > 0;
+  if (!idle && !playing && (menus.size() || openFolder.length()) && now - lastInput > max<uint32_t>(60000, settings.idleSeconds * 1000UL)) {
     menus.clear(); editing = false; goHome(); beginTransition(-1);
   }
-  if (!idle && settings.autoSwitch && menus.empty() && !openFolder.length() && now - lastInput > settings.idleSeconds * 1000UL) {
+  if (!idle && !playing && settings.autoSwitch && menus.empty() && !openFolder.length() && now - lastInput > settings.idleSeconds * 1000UL) {
     if (cycleItems().size() > 1) { idle = true; idleKey = selKey; }
   }
 
@@ -530,6 +571,9 @@ void displayLoop() {
       drawMenuItem(c, items[m.sel], shown, want);
       currentAppName = "Menu";
     }
+  } else if (playing) {
+    App* a = findApp(playingAppId);
+    if (a) { renderApp(a, c, shown, want); currentAppName = a->name; } else playingAppId = "";
   } else if (idle) {
     auto cyc = cycleItems();
     if (cyc.empty()) { idle = false; goHome(); }
@@ -544,7 +588,7 @@ void displayLoop() {
       renderItem(cyc[i], c, shown, want);
     }
   }
-  if (menus.empty() && !idle) {
+  if (menus.empty() && !idle && !playingAppId.length()) {
     auto list = listItems(openFolder);
     if (list.empty()) {
       if (openFolder.length()) goHome();
