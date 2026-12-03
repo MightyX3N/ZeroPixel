@@ -67,7 +67,9 @@ route('DELETE', '/api/devices/:id', async ({ p }) => {
 route('POST', '/api/scan', async ({ body }) => {
   let base = String(body.subnet || '').trim().replace(/\.\d+\/\d+$/, '').replace(/\.$/, '');
   if (!/^\d+\.\d+\.\d+$/.test(base)) {
-    const ip = Object.values(os.networkInterfaces()).flat().find(i => i?.family === 'IPv4' && !i.internal)?.address;
+    // Prefer the home network over Docker's own 172.16–31.x bridges.
+    const ips = Object.values(os.networkInterfaces()).flat().filter(i => i?.family === 'IPv4' && !i.internal).map(i => i.address);
+    const ip = ips.find(a => !/^172\.(1[6-9]|2\d|3[01])\./.test(a)) || ips[0];
     base = ip ? ip.split('.').slice(0, 3).join('.') : '192.168.1';
   }
   const found = [];
