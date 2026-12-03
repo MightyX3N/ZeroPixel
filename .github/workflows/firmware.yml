@@ -21,11 +21,14 @@ jobs:
           path: ~/.platformio
           key: pio-${{ hashFiles('firmware/**/platformio.ini') }}
       - run: pip install platformio
+      - name: Build clock firmware
+        run: pio run -d firmware/clock
       - name: Build test firmware
         run: pio run -d firmware/test
       - name: Collect files
         run: |
           mkdir out
+          cp firmware/clock/.pio/build/tc001/firmware.bin out/zeropixel-clock.bin
           cp firmware/test/.pio/build/tc001/firmware.bin out/zeropixel-test-ota.bin
           ls -la out
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,171 @@
+// ZeroPixel clock firmware — shared declarations.
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <vector>
+
+#ifndef ZP_VERSION
+#define ZP_VERSION "dev"
+#endif
+
+// ---------- hardware (Ulanzi TC001) ----------
+#define PIN_MATRIX 32
+#define PIN_BUZZER 15
+#define PIN_BTN_LEFT 26
+#define PIN_BTN_RIGHT 14
+#define PIN_BTN_MIDDLE 27
+#define PIN_BATTERY 34
+#define PIN_LDR 35
+#define PIN_SDA 21
+#define PIN_SCL 22
+#define MW 32
+#define MH 8
+
+// ---------- canvas ----------
+struct Canvas {
+  uint32_t px[MW * MH];
+  void clear() { memset(px, 0, sizeof(px)); }
+  void set(int x, int y, uint32_t c) { if (x >= 0 && x < MW && y >= 0 && y < MH) px[y * MW + x] = c; }
+  void rect(int x, int y, int w, int h, uint32_t c) { for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) set(x + i, y + j, c); }
+  void hline(int x, int y, int w, uint32_t c) { rect(x, y, w, 1, c); }
+  void icon(const int32_t* p, int x = 0, int y = 0) {
+    if (!p) return;
+    for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) if (p[j * 8 + i] >= 0) set(x + i, y + j, p[j * 8 + i]);
+  }
+};
+
+// color source for text: solid, gradient, rainbow
+struct Paint {
+  uint8_t mode = 0;  // 0 solid, 1 gradient, 2 rainbow
+  uint32_t a = 0xFFFFFF, b = 0x3D9BFF;
+  uint32_t shift = 0;
+  uint32_t at(int x) const;
+};
+
+// text drawing (font: 0 = small 3x5, 1 = big 5x7 digits)
+int textWidth(const String& s, int font = 0);
+int drawText(Canvas& c, const String& s, int x, int y, const Paint& p, int font = 0);
+void drawTextCenter(Canvas& c, const String& s, int y, const Paint& p, int font = 0, int x0 = 0, int x1 = MW);
+
+uint32_t parseColor(const char* s, uint32_t def = 0xFFFFFF);
+uint32_t parseColor(JsonVariantConst v, uint32_t def = 0xFFFFFF);
+String colorHex(uint32_t c);
+uint32_t scaleColor(uint32_t c, float f);
+uint32_t mixColor(uint32_t a, uint32_t b, float t);
+uint32_t hsv(float h, float s = 1, float v = 1);
+
+// ---------- icons ----------
+const int32_t* findIcon(const String& name);  // builtin or custom, nullptr if unknown
+extern std::vector<std::pair<String, std::vector<int32_t>>> customIcons;
+
+// ---------- settings ----------
+struct Settings {
+  String name = "ZeroPixel";
+  String ssid, pass;
+  String tz = "CET-1CEST,M3.5.0,M10.5.0/3";
+  String tzName = "Europe/Copenhagen";
+  uint8_t brightness = 60;
+  bool autoBrightness = true;
+  uint16_t appSeconds = 8;
+  bool autoSwitch = true;
+  uint8_t transition = 1;  // 0 none, 1 slide, 2 fade
+  bool sound = true;
+  String nasUrl;
+};
+extern Settings settings;
+
+// ---------- apps ----------
+struct App {
+  String id, type, name;
+  bool enabled = true;
+  uint16_t duration = 0;  // 0 = default
+  JsonDocument cfg;       // the app's own settings
+  // runtime (written by the fetch task, read by the display)
+  String text;            // fetched value / text to show
+  String iconName;        // icon chosen at fetch time (weather)
+  uint32_t color = 0;     // 0 = use cfg color
+  bool hidden = false;    // nothing to show
+  String error;
+  uint32_t lastFetch = 0;
+  bool fetchedOnce = false;
+};
+extern std::vector<App*> apps;
+
+// apps pushed through the API (by the NAS or anything else)
+struct PushedApp {
+  String name;
+  bool frame = false;
+  uint32_t px[MW * MH];
+  String text;
+  int32_t icon[64];
+  bool hasIcon = false;
+  uint32_t color = 0xFFFFFF;
+  bool rainbow = false;
+  int progress = -1;
+  uint32_t progressColor = 0x2BD96B, progressBg = 0x222222;
+  uint16_t duration = 0;
+  uint32_t expires = 0;  // millis, 0 = never
+  int pos = -1;
+};
+extern std::vector<PushedApp*> pushed;
+
+struct Notification {
+  String text;
+  int32_t icon[64];
+  bool hasIcon = false;
+  uint32_t color = 0xFFFFFF;
+  bool rainbow = false;
+  uint32_t durationMs = 6000;
+  bool hold = false;
+  bool wakeup = true;
+  int progress = -1;
+  String rtttl;
+};
+
+// ---------- shared state ----------
+extern SemaphoreHandle_t dataLock;   // guards apps / pushed / notifications / settings
+struct Lock { Lock() { xSemaphoreTakeRecursive(dataLock, portMAX_DELAY); } ~Lock() { xSemaphoreGiveRecursive(dataLock); } };
+
+extern bool screenOn;
+extern float sensorTemp, sensorHum;
+extern bool hasSensor;
+extern int batteryPercent, batteryRaw, ldrRaw;
+extern uint32_t screenFrame[MW * MH];   // last frame shown (for /api/screen)
+extern String currentAppName;
+
+// config.cpp
+void loadConfig();
+void saveConfigSoon();
+void saveConfigTick();
+void appToJson(App* a, JsonObject o, bool withRuntime);
+App* appFromJson(JsonObjectConst o);
+String newId();
+const char* defaultAppConfig(const String& type);
+
+// apps.cpp
+void renderApp(App* a, Canvas& c, uint32_t shownMs, uint32_t& wantMs);
+void renderPushed(PushedApp* p, Canvas& c, uint32_t shownMs, uint32_t& wantMs);
+void fetchTask(void*);
+uint32_t fetchIntervalMs(App* a);
+bool timeValid();
+
+// display.cpp
+void displayBegin();
+void displayLoop();
+void notify(Notification* n);
+void dismissNotification();
+void nextApp(int dir);
+bool switchTo(const String& name);
+void showMessage(const String& text, uint32_t color, uint32_t ms = 4000);
+void setUpdateProgress(int pct);
+
+// sound.cpp
+void soundBegin();
+void soundLoop();
+void playRtttl(const String& s);
+String namedSound(const String& name);
+
+// web.cpp
+void webBegin();
+void webLoop();
+bool updating();

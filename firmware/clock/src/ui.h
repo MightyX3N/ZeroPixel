@@ -1,0 +1,157 @@
+// The clock's own web page. Plain HTML/CSS/JS, talks to /api/*.
+#pragma once
+#include <Arduino.h>
+
+const char UI_HTML[] PROGMEM = R"ZPUI(<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>ZeroPixel</title>
+<link rel=icon href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' rx='1.5' fill='%2312151c'/%3E%3Crect x='1' y='2' width='2' height='4' fill='%233ee0a1'/%3E%3Crect x='5' y='2' width='2' height='4' fill='%233ee0a1'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0a0c10;--p:#11141b;--p2:#161a23;--l:#222837;--l2:#2c3445;--t:#e7eaf0;--m:#8790a3;--d:#5b6377;--a:#3ee0a1;--bad:#ff4d5e;color-scheme:dark;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font-size:14px}button,input,select{font:inherit;color:inherit}
+.wrap{max-width:900px;margin:0 auto;padding:22px 18px 60px;display:flex;flex-direction:column;gap:16px}
+.top{display:flex;align-items:center;gap:12px}.top h1{font-size:19px;margin:0;flex:1}.muted{color:var(--m)}.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.card{background:var(--p);border:1px solid var(--l);border-radius:14px;padding:16px}.card h3{margin:0 0 12px;font-size:14px}
+.hero{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center}.frame{background:#050608;border-radius:14px;padding:12px 14px;border:1px solid #1a1f2a}
+.frame canvas{display:block;max-width:100%;height:auto}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:var(--p2);border:1px solid var(--l);border-radius:9px;padding:7px 10px}
+.stat span{display:block;font-size:11px;color:var(--m)}.stat b{font-size:14px;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+.btn{border:1px solid var(--l2);background:var(--p2);padding:8px 13px;border-radius:9px;cursor:pointer;white-space:nowrap}.btn:hover{border-color:#39425a}
+.btn.pr{background:var(--a);color:#04110b;border-color:var(--a);font-weight:600}.btn.dn{color:var(--bad)}.btn.sm{padding:5px 9px;font-size:12.5px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--l)}.tabs a{padding:9px 13px;color:var(--m);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a.on{color:var(--t);border-color:var(--a)}
+.app{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;background:var(--p);border:1px solid var(--l);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.app.off{opacity:.5}.app b{display:block}.app span{font-size:12.5px;color:var(--m)}.err{color:var(--bad)!important}
+.ord{display:flex;flex-direction:column;gap:2px}.ord button{background:none;border:0;color:var(--d);cursor:pointer;padding:0 4px;line-height:1}
+.form{display:grid;gap:12px}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.f{display:grid;gap:5px}.f>label{font-size:12px;color:var(--m)}
+.fi{display:flex;justify-content:space-between;align-items:center;background:var(--p2);border:1px solid var(--l);border-radius:9px;padding:8px 11px}
+input[type=text],input[type=number],input[type=password],input[type=datetime-local],select{background:#0c0f15;border:1px solid var(--l2);border-radius:9px;padding:8px 10px;width:100%;outline:none}
+input:focus,select:focus{border-color:var(--a)}input[type=color]{width:100%;height:36px;border:1px solid var(--l2);border-radius:9px;background:#0c0f15;padding:3px}
+input[type=range]{accent-color:var(--a)}
+.sw{position:relative;width:38px;height:22px;display:inline-block;flex:none}.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw i{position:absolute;inset:0;background:#2a3142;border-radius:99px;cursor:pointer}.sw i:after{content:'';position:absolute;width:16px;height:16px;left:3px;top:3px;border-radius:50%;background:#cfd5e1;transition:.15s}
+.sw input:checked+i{background:var(--a)}.sw input:checked+i:after{transform:translateX(16px);background:#fff}
+.icons{display:flex;flex-wrap:wrap;gap:5px;max-height:120px;overflow:auto}.icons button{padding:4px;border-radius:7px;border:1px solid var(--l);background:#07090c;cursor:pointer;line-height:0}
+.icons button.on{border-color:var(--a)}.icons canvas{width:22px;height:22px;image-rendering:pixelated}.icons .no{font-size:11px;line-height:1;color:var(--m);padding:0 7px}
+.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:20px;z-index:9}.modal.open{display:flex}
+.mbox{background:var(--p);border:1px solid var(--l2);border-radius:16px;width:min(560px,100%);max-height:100%;overflow:auto;padding:18px}
+.toast{position:fixed;bottom:16px;right:16px;background:var(--p2);border:1px solid var(--l2);border-left:3px solid var(--a);padding:9px 13px;border-radius:9px}
+progress{width:100%;accent-color:var(--a)}
+@media(max-width:700px){.hero,.two{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
+</style></head><body><div class=wrap>
+<div class=top><h1 id=title>ZeroPixel</h1><span class="muted mono" id=ver></span><a class="btn sm" id=nas style="display:none" target=_blank>Open NAS app</a></div>
+<div class="card hero"><div class=frame><canvas id=led></canvas></div><div class=form>
+<div class=stats id=stats></div>
+<div class=row><button class="btn" onclick="post('/api/previousapp')">&#9664;</button><button class=btn id=pwr>Screen off</button><button class="btn" onclick="post('/api/nextapp')">&#9654;</button>
+<span class=sp></span><span class=muted>&#9728;</span><input type=range min=2 max=255 id=bri style="width:130px"></div></div></div>
+<div class=tabs><a data-t=apps class=on>Apps</a><a data-t=notify>Notify</a><a data-t=settings>Settings</a><a data-t=update>Update</a></div>
+<div id=body></div></div>
+<div class=modal id=modal><div class=mbox id=mbox></div></div>
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+let S=null,ICONS={},tab='apps';
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:b?{'Content-Type':'application/json'}:{},body:b?JSON.stringify(b):undefined});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'HTTP '+r.status);return j}
+const post=(u,b)=>api('POST',u,b||{}).catch(e=>toast(e.message));
+function toast(t){const d=document.createElement('div');d.className='toast';d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),3000)}
+const hex=n=>'#'+(n&0xffffff).toString(16).padStart(6,'0');
+function leds(cv,px,s){cv.width=32*s;cv.height=8*s;const g=cv.getContext('2d');const p=s*.12,r=s*.24,w=s-2*p;
+for(let i=0;i<256;i++){const x=i%32,y=i/32|0,c=px?px[i]:0;g.fillStyle=c?hex(c):'#12151d';g.shadowBlur=c?s*.6:0;g.shadowColor=g.fillStyle;g.beginPath();g.roundRect(x*s+p,y*s+p,w,w,r);g.fill()}}
+function icon(cv,px){cv.width=cv.height=8;const g=cv.getContext('2d'),im=g.createImageData(8,8);(px||[]).forEach((c,i)=>{if(c<0)return;im.data.set([c>>16&255,c>>8&255,c&255,255],i*4)});g.putImageData(im,0,0)}
+const COLOR=[['colorMode','Colour','select',[['solid','Solid'],['gradient','Gradient'],['rainbow','Rainbow']]],['color','Main colour','color'],['color2','Gradient end','color']];
+const TYPES={
+clock:['Clock','Synced clock in your time zone',[['style','Style','select',[['big','Big digits'],['classic','Classic'],['seconds','With seconds'],['calendar','Calendar + time']]],['h24','24-hour','bool'],['blink','Blinking colon','bool'],['weekday','Weekday bar','bool'],...COLOR,['accent','Accent colour','color']]],
+date:['Date','Today\'s date',[['format','Format','select',[['dmon','3 DEC'],['dm','03.12'],['md','12/03'],['wd','THU 03'],['iso','26-12-03']]],['showIcon','Calendar icon','bool'],...COLOR]],
+text:['Text','Your own text with an icon',[['text','Text','text'],['icon','Icon','icon'],...COLOR]],
+weather:['Weather','Open-Meteo, no key needed',[['lat','Latitude','number'],['lon','Longitude','number'],['unit','Unit','select',[['celsius','°C'],['fahrenheit','°F']]],['color','Text colour','color']]],
+countdown:['Countdown','Counts down to a date',[['target','Target','datetime'],['done','Text when reached','text'],['icon','Icon','icon'],['color','Colour','color']]],
+http:['HTTP / JSON value','Any value from a JSON API',[['url','URL','text'],['path','JSON path (e.g. data.amount)','text'],['template','Text ({value} = the value)','text'],['round','Round numbers','bool'],['every','Refresh (seconds)','number'],['icon','Icon','icon'],['color','Colour','color']]],
+minecraft:['Minecraft server','Players online (Java)',[['host','Host','text'],['port','Port','number'],['showMax','Show max players','bool'],['hideOffline','Hide when offline','bool'],['color','Colour','color']]],
+source:['Source game server','GMod / CS:S players',[['host','Host','text'],['port','Port','number'],['showMap','Show map','bool'],['countBots','Count bots','bool'],['hideOffline','Hide when offline','bool'],['icon','Icon','icon'],['color','Colour','color']]],
+sensor:['Sensor','Temperature, humidity or battery',[['which','Show','select',[['temp','Temperature'],['hum','Humidity'],['bat','Battery']]],['color','Colour','color']]]};
+const TZ=[['Europe/Copenhagen','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Berlin','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Stockholm','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Oslo','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Amsterdam','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Paris','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Madrid','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Rome','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/Warsaw','CET-1CEST,M3.5.0,M10.5.0/3'],['Europe/London','GMT0BST,M3.5.0/1,M10.5.0'],['Europe/Dublin','GMT0IST,M3.5.0/1,M10.5.0'],['Europe/Lisbon','WET0WEST,M3.5.0/1,M10.5.0'],['Europe/Helsinki','EET-2EEST,M3.5.0/3,M10.5.0/4'],['Europe/Athens','EET-2EEST,M3.5.0/3,M10.5.0/4'],['Europe/Istanbul','<+03>-3'],['Europe/Moscow','MSK-3'],['America/New_York','EST5EDT,M3.2.0,M11.1.0'],['America/Chicago','CST6CDT,M3.2.0,M11.1.0'],['America/Denver','MST7MDT,M3.2.0,M11.1.0'],['America/Phoenix','MST7'],['America/Los_Angeles','PST8PDT,M3.2.0,M11.1.0'],['America/Anchorage','AKST9AKDT,M3.2.0,M11.1.0'],['Pacific/Honolulu','HST10'],['America/Sao_Paulo','<-03>3'],['America/Mexico_City','CST6'],['Asia/Dubai','<+04>-4'],['Asia/Kolkata','IST-5:30'],['Asia/Bangkok','<+07>-7'],['Asia/Shanghai','CST-8'],['Asia/Singapore','<+08>-8'],['Asia/Tokyo','JST-9'],['Asia/Seoul','KST-9'],['Australia/Perth','AWST-8'],['Australia/Brisbane','AEST-10'],['Australia/Sydney','AEST-10AEDT,M10.1.0,M4.1.0/3'],['Pacific/Auckland','NZST-12NZDT,M9.5.0,M4.1.0/3'],['Africa/Johannesburg','SAST-2'],['UTC','UTC0']];
+function field(k,l,t,o,v){
+ if(t==='bool')return `<div class=fi><label>${l}</label><label class=sw><input type=checkbox data-k=${k} ${v?'checked':''}><i></i></label></div>`;
+ let i;if(t==='select')i=`<select data-k=${k}>${o.map(([a,b])=>`<option value="${a}" ${a==v?'selected':''}>${b}</option>`).join('')}</select>`;
+ else if(t==='color')i=`<input type=color data-k=${k} value="${esc(v||'#ffffff')}">`;
+ else if(t==='number')i=`<input type=number step=any data-k=${k} value="${esc(v)}">`;
+ else if(t==='datetime')i=`<input type=datetime-local data-k=${k} value="${esc(v)}">`;
+ else if(t==='icon')i=`<input type=hidden data-k=${k} value="${esc(v||'')}"><div class=icons data-for=${k}><button type=button class="no ${v?'':'on'}" data-v="">None</button>${Object.keys(ICONS).map(n=>`<button type=button title="${esc(n)}" data-v="${esc(n)}" class="${n===v?'on':''}"><canvas data-i="${esc(n)}"></canvas></button>`).join('')}</div>`;
+ else i=`<input type=${t==='password'?'password':'text'} data-k=${k} value="${esc(v)}">`;
+ return `<div class=f data-f=${k}><label>${l}</label>${i}</div>`}
+function wire(root){$$('canvas[data-i]',root).forEach(c=>icon(c,ICONS[c.dataset.i]));
+ $$('.icons',root).forEach(s=>$$('button',s).forEach(b=>b.onclick=()=>{$$('button',s).forEach(x=>x.classList.toggle('on',x===b));$(`[data-k=${s.dataset.for}]`,root).value=b.dataset.v}))}
+function collect(root){const o={};$$('[data-k]',root).forEach(e=>o[e.dataset.k]=e.type==='checkbox'?e.checked:e.type==='number'?(e.value===''?0:+e.value):e.value);return o}
+function modal(h){$('#mbox').innerHTML=h;$('#modal').classList.add('open');$$('[data-x]',$('#mbox')).forEach(b=>b.onclick=close)}
+function close(){$('#modal').classList.remove('open')}$('#modal').onclick=e=>{if(e.target.id==='modal')close()};
+async function load(){S=await api('GET','/api/state');render()}
+function render(){const st=S.stats,s=S.settings;$('#title').textContent=s.name;$('#ver').textContent='v'+st.version;document.title=s.name;
+ const nas=$('#nas');if(s.nasUrl){nas.style.display='';nas.href=s.nasUrl}else nas.style.display='none';
+ const up=st.uptime,ut=up>86400?`${up/86400|0}d ${up/3600%24|0}h`:up>3600?`${up/3600|0}h ${up/60%60|0}m`:`${up/60|0}m`;
+ $('#stats').innerHTML=[['Time',st.timeSynced?new Date(st.time*1000).toLocaleTimeString('en-GB',{timeZone:TZ.find(t=>t[0]===s.tzName)?s.tzName:undefined}):'not synced'],['Battery',st.bat+'%'],['Wi-Fi',st.wifi_signal+' dBm'],['Temp',st.temp!=null?st.temp+'°':'–'],['Humidity',st.hum!=null?st.hum+'%':'–'],['Uptime',ut]].map(([a,b])=>`<div class=stat><span>${a}</span><b>${esc(b)}</b></div>`).join('');
+ $('#pwr').textContent=st.matrix?'Screen off':'Screen on';if(document.activeElement!==$('#bri'))$('#bri').value=s.brightness;
+ if(tab==='apps'&&!$('#modal.open'))renderApps()}
+$('#pwr').onclick=()=>post('/api/power',{power:!S.stats.matrix}).then(load);
+let bt;$('#bri').oninput=e=>{clearTimeout(bt);bt=setTimeout(()=>post('/api/settings',{brightness:+e.target.value}),150)};
+$$('.tabs a').forEach(a=>a.onclick=()=>{tab=a.dataset.t;$$('.tabs a').forEach(x=>x.classList.toggle('on',x===a));({apps:renderApps,notify:renderNotify,settings:renderSettings,update:renderUpdate})[tab]()});
+function renderApps(){const b=$('#body');
+ b.innerHTML=`<div class=row style="margin-bottom:10px"><span class=muted>Apps rotate in this order. Apps sent by the NAS or other tools are listed below them.</span><span class=sp></span><button class="btn pr" id=add>+ Add app</button></div>`+
+ S.apps.map((a,i)=>`<div class="app ${a.enabled?'':'off'}"><div class=ord><button data-up=${i}>&#9650;</button><button data-dn=${i}>&#9660;</button></div>
+ <div><b>${esc(a.name)}</b><span class="${a.error?'err':''}">${esc((TYPES[a.type]||[a.type])[0])}${a.error?' · '+esc(a.error):a.hidden?' · hidden (nothing to show)':a.text?' · '+esc(a.text):''}</span></div>
+ <div class=row><button class="btn sm" data-show="${a.id}">Show</button><button class="btn sm" data-ed=${i}>Edit</button><button class="btn sm dn" data-del=${i}>&#10005;</button><label class=sw><input type=checkbox data-tg=${i} ${a.enabled?'checked':''}><i></i></label></div></div>`).join('')+
+ (S.pushed.length?`<div class=card><h3>Sent by other tools</h3>${S.pushed.map(p=>`<div class=row style="margin:4px 0"><span class=mono>${esc(p.name)}</span><span class=muted>${p.frame?'picture':esc(p.text)}</span><span class=sp></span><button class="btn sm" data-sp="${esc(p.name)}">Show</button></div>`).join('')}</div>`:'');
+ $('#add').onclick=gallery;
+ const order=ids=>api('POST','/api/apps/order',{ids}).then(load);
+ $$('[data-up]').forEach(x=>x.onclick=()=>{const i=+x.dataset.up;if(!i)return;const ids=S.apps.map(a=>a.id);[ids[i-1],ids[i]]=[ids[i],ids[i-1]];order(ids)});
+ $$('[data-dn]').forEach(x=>x.onclick=()=>{const i=+x.dataset.dn,ids=S.apps.map(a=>a.id);if(i>=ids.length-1)return;[ids[i+1],ids[i]]=[ids[i],ids[i+1]];order(ids)});
+ $$('[data-ed]').forEach(x=>x.onclick=()=>editor(S.apps[+x.dataset.ed].type,S.apps[+x.dataset.ed]));
+ $$('[data-del]').forEach(x=>x.onclick=()=>{const a=S.apps[+x.dataset.del];if(confirm('Remove '+a.name+'?'))api('POST','/api/apps/delete',{id:a.id}).then(load)});
+ $$('[data-tg]').forEach(x=>x.onchange=()=>api('POST','/api/apps/save',{id:S.apps[+x.dataset.tg].id,enabled:x.checked}).then(load));
+ $$('[data-show]').forEach(x=>x.onclick=()=>post('/api/switch',{name:'a:'+x.dataset.show}));
+ $$('[data-sp]').forEach(x=>x.onclick=()=>post('/api/switch',{name:'p:'+x.dataset.sp}))}
+function gallery(){modal(`<div class=row><h3 style="margin:0">Add an app</h3><span class=sp></span><button class="btn sm" data-x>&#10005;</button></div><div class=form style="margin-top:12px">${Object.entries(TYPES).map(([k,[n,d]])=>`<button class=btn style="text-align:left;display:block" data-ty=${k}><b>${n}</b> <span class=muted>${d}</span></button>`).join('')}</div>`);
+ $$('[data-ty]',$('#mbox')).forEach(b=>b.onclick=()=>editor(b.dataset.ty))}
+function editor(type,app){const [n,,fields]=TYPES[type]||[type,'',[]],c=app?app.cfg:{};
+ modal(`<div class=row><h3 style="margin:0">${app?'Edit':'Add'} · ${n}</h3><span class=sp></span><button class="btn sm" data-x>&#10005;</button></div>
+ <div class=form id=ef style="margin-top:12px"><div class=two><div class=f><label>Name</label><input type=text id=an value="${esc(app?app.name:n)}"></div><div class=f><label>Seconds on screen (0 = default)</label><input type=number id=ad value="${app?app.duration:0}"></div></div>
+ ${fields.map(([k,l,t,o])=>field(k,l,t,o,c[k]??({h24:true,blink:true,weekday:true,showIcon:true,round:true,showMax:true,port:type==='source'?27015:25565,every:60,color:'#ffffff',color2:'#3d9bff',accent:'#ff3b30',style:'big',unit:'celsius',template:'{value}',lat:55.68,lon:12.57})[k])).join('')}
+ <div class=row><span class=sp></span><button class=btn data-x>Cancel</button><button class="btn pr" id=sv>${app?'Save':'Add'}</button></div></div>`);
+ const ef=$('#ef');wire(ef);
+ const show=()=>{const v=collect(ef);const g=$('[data-f=color2]',ef);if(g)g.style.display=v.colorMode==='gradient'?'':'none'};ef.oninput=show;show();
+ $('#sv').onclick=()=>api('POST','/api/apps/save',{id:app?.id,type,name:$('#an').value,duration:+$('#ad').value||0,cfg:collect(ef)}).then(()=>{close();toast('Saved');load()}).catch(e=>toast(e.message))}
+function renderNotify(){$('#body').innerHTML=`<div class=card><div class=form id=nf>${field('text','Message','text',0,'Hello!')}${field('icon','Icon','icon',0,'bell')}
+ <div class=two>${field('color','Colour','color',0,'#ffffff')}${field('duration','Seconds','number',0,6)}</div>
+ <div class=two>${field('sound','Sound','select',[['','None'],['beep','Beep'],['chime','Chime'],['rise','Rise'],['alert','Alert']],'')}<div></div></div>
+ <div class=two>${field('rainbow','Rainbow text','bool',0,false)}${field('hold','Stay until the middle button','bool',0,false)}</div>
+ <div class=row><button class="btn pr" id=sn>Send</button><button class=btn id=dn>Dismiss</button></div>
+ <p class=muted>From anything on your network: <span class=mono>POST http://${location.host}/api/notify</span> with <span class=mono>{"text":"Hi","icon":"bell","sound":"chime"}</span>, or <span class=mono>http://${location.host}/api/notify?text=Hi</span></p></div></div>`;
+ wire($('#nf'));$('#sn').onclick=()=>post('/api/notify',collect($('#nf'))).then(()=>toast('Sent'));$('#dn').onclick=()=>post('/api/notify/dismiss')}
+function renderSettings(){const s=S.settings;const tzKnown=TZ.some(t=>t[0]===s.tzName);
+ $('#body').innerHTML=`<div class=two><div class=card><h3>Clock</h3><div class=form id=sf>
+ ${field('name','Name','text',0,s.name)}
+ <div class=f><label>Time zone</label><select id=tzs>${TZ.map(([n])=>`<option ${n===s.tzName?'selected':''}>${n}</option>`).join('')}<option value=custom ${tzKnown?'':'selected'}>Other (POSIX rule)</option></select></div>
+ <div class=f id=tzc style="display:${tzKnown?'none':''}"><label>POSIX time zone rule</label><input type=text id=tzp class=mono value="${esc(s.tz)}"></div>
+ ${field('appSeconds','Seconds per app','number',0,s.appSeconds)}
+ ${field('transition','Transition','select',[[0,'None'],[1,'Slide'],[2,'Fade']],s.transition)}
+ ${field('autoSwitch','Switch apps automatically','bool',0,s.autoSwitch)}
+ ${field('autoBrightness','Automatic brightness (slider sets the maximum)','bool',0,s.autoBrightness)}
+ ${field('sound','Sounds','bool',0,s.sound)}
+ ${field('nasUrl','ZeroPixel on the NAS (address, for the button at the top)','text',0,s.nasUrl)}
+ <div class=row><button class="btn pr" id=ss>Save</button></div></div></div>
+ <div class=card><h3>Wi-Fi</h3><div class=form id=wf><p class=muted style="margin:0">Connected to <b>${esc(s.ssid||'—')}</b>. The clock restarts after saving.</p>
+ ${field('ssid','Network name','text',0,'')}${field('pass','Password','password',0,'')}<div class=row><button class="btn pr" id=sw>Save Wi-Fi</button></div></div>
+ <h3 style="margin-top:22px">Device</h3><div class=row><button class=btn id=rb>Restart clock</button></div>
+ <p class=muted>Buttons: left/right switch apps · middle dismisses a notification · double-press middle shows the IP · hold middle turns the screen off/on.</p></div></div>`;
+ $('#tzs').onchange=e=>$('#tzc').style.display=e.target.value==='custom'?'':'none';
+ $('#ss').onclick=()=>{const v=collect($('#sf'));const n=$('#tzs').value;if(n==='custom'){v.tz=$('#tzp').value;v.tzName='custom'}else{v.tz=TZ.find(t=>t[0]===n)[1];v.tzName=n}v.transition=+v.transition;post('/api/settings',v).then(()=>{toast('Saved');load()})};
+ $('#sw').onclick=()=>{const v=collect($('#wf'));if(!v.ssid)return toast('Enter the network name');post('/api/wifi',v);toast('Restarting…')};
+ $('#rb').onclick=()=>{if(confirm('Restart the clock?'))post('/api/reboot')}}
+function renderUpdate(){$('#body').innerHTML=`<div class=card><h3>Update the firmware</h3><p class=muted>Running v${esc(S.stats.version)}. Get the newest <span class=mono>zeropixel-clock.bin</span> from the <a style="color:var(--a)" href="https://github.com/MightyX3N/ZeroPixel/releases/tag/firmware-latest" target=_blank>firmware-latest release</a>. Settings and apps are kept.</p>
+ <div class=form><input type=file id=fw accept=.bin><button class="btn pr" id=go style="justify-self:start">Upload</button><progress id=pg max=100 value=0></progress><span class=muted id=res></span></div></div>`;
+ $('#go').onclick=()=>{const f=$('#fw').files[0];if(!f)return;const x=new XMLHttpRequest(),d=new FormData();d.append('firmware',f);
+ x.upload.onprogress=e=>$('#pg').value=e.loaded/e.total*100;x.onload=()=>{$('#res').textContent=x.status===200?'Done — the clock is restarting.':x.responseText;if(x.status===200)setTimeout(()=>location.reload(),9000)};
+ x.onerror=()=>$('#res').textContent='Upload failed, try again.';x.open('POST','/update');x.send(d)}}
+let busy=false;setInterval(async()=>{if(busy||document.hidden)return;busy=true;try{leds($('#led'),await api('GET','/api/screen'),16)}catch{}busy=false},300);
+setInterval(()=>{if(!$('#modal.open')&&tab!=='settings'&&tab!=='notify')load().catch(()=>{})},5000);
+(async()=>{leds($('#led'),null,16);ICONS=await api('GET','/api/icons').catch(()=>({}));await load()})();
+</script></body></html>)ZPUI";

@@ -1,0 +1,137 @@
+// Settings, apps and custom icons, kept in flash.
+// Uses the data partition the clock already has (LittleFS); falls back to NVS if there is none.
+#include "zp.h"
+#include <LittleFS.h>
+#include <Preferences.h>
+#include <esp_partition.h>
+
+Settings settings;
+std::vector<App*> apps;
+
+static bool useFs = false;
+static uint32_t saveAt = 0;
+
+String newId() {
+  const char* a = "abcdefghijklmnopqrstuvwxyz0123456789";
+  String s;
+  for (int i = 0; i < 6; i++) s += a[esp_random() % 36];
+  return s;
+}
+
+const char* defaultAppConfig(const String& t) {
+  if (t == "clock") return R"({"style":"big","h24":true,"blink":true,"weekday":true,"colorMode":"solid","color":"#ffffff","color2":"#3d9bff","accent":"#ff3b30"})";
+  if (t == "date") return R"({"format":"dmon","showIcon":true,"colorMode":"solid","color":"#ffffff","color2":"#3d9bff"})";
+  if (t == "text") return R"({"text":"Hello!","icon":"heart","colorMode":"solid","color":"#ffffff","color2":"#3d9bff"})";
+  if (t == "weather") return R"({"lat":55.68,"lon":12.57,"unit":"celsius","color":"#ffffff"})";
+  if (t == "countdown") return R"({"target":"","done":"NOW!","icon":"hourglass","color":"#ff9f1c"})";
+  if (t == "http") return R"({"url":"","path":"","template":"{value}","round":true,"every":60,"icon":"globe","color":"#ffffff"})";
+  if (t == "minecraft") return R"({"host":"","port":25565,"showMax":true,"hideOffline":false,"color":"#5cff7a"})";
+  if (t == "source") return R"({"host":"","port":27015,"showMap":false,"countBots":false,"hideOffline":false,"icon":"gamepad","color":"#ffffff"})";
+  if (t == "sensor") return R"({"which":"temp","color":"#ffffff"})";
+  return "{}";
+}
+
+void appToJson(App* a, JsonObject o, bool runtime) {
+  o["id"] = a->id; o["type"] = a->type; o["name"] = a->name; o["enabled"] = a->enabled; o["duration"] = a->duration;
+  o["cfg"] = a->cfg.as<JsonObjectConst>();
+  if (runtime) {
+    o["text"] = a->text; o["hidden"] = a->hidden;
+    if (a->error.length()) o["error"] = a->error;
+  }
+}
+
+App* appFromJson(JsonObjectConst o) {
+  App* a = new App();
+  a->id = o["id"] | newId().c_str();
+  a->type = o["type"] | "text";
+  a->name = o["name"] | a->type.c_str();
+  a->enabled = o["enabled"] | true;
+  a->duration = o["duration"] | 0;
+  deserializeJson(a->cfg, defaultAppConfig(a->type));
+  for (JsonPairConst kv : o["cfg"].as<JsonObjectConst>()) a->cfg[kv.key()] = kv.value();
+  return a;
+}
+
+static void toJson(JsonDocument& d) {
+  JsonObject s = d["settings"].to<JsonObject>();
+  s["name"] = settings.name; s["ssid"] = settings.ssid; s["pass"] = settings.pass;
+  s["tz"] = settings.tz; s["tzName"] = settings.tzName; s["brightness"] = settings.brightness;
+  s["autoBrightness"] = settings.autoBrightness; s["appSeconds"] = settings.appSeconds;
+  s["autoSwitch"] = settings.autoSwitch; s["transition"] = settings.transition;
+  s["sound"] = settings.sound; s["nasUrl"] = settings.nasUrl;
+  JsonArray arr = d["apps"].to<JsonArray>();
+  for (App* a : apps) appToJson(a, arr.add<JsonObject>(), false);
+  JsonObject ic = d["icons"].to<JsonObject>();
+  for (auto& c : customIcons) { JsonArray px = ic[c.first].to<JsonArray>(); for (int32_t v : c.second) px.add(v); }
+}
+
+static void fromJson(JsonDocument& d) {
+  JsonObjectConst s = d["settings"];
+  settings.name = s["name"] | settings.name.c_str();
+  settings.ssid = s["ssid"] | ""; settings.pass = s["pass"] | "";
+  settings.tz = s["tz"] | settings.tz.c_str(); settings.tzName = s["tzName"] | settings.tzName.c_str();
+  settings.brightness = s["brightness"] | settings.brightness;
+  settings.autoBrightness = s["autoBrightness"] | settings.autoBrightness;
+  settings.appSeconds = s["appSeconds"] | settings.appSeconds;
+  settings.autoSwitch = s["autoSwitch"] | settings.autoSwitch;
+  settings.transition = s["transition"] | settings.transition;
+  settings.sound = s["sound"] | settings.sound;
+  settings.nasUrl = s["nasUrl"] | "";
+  for (App* a : apps) delete a;
+  apps.clear();
+  for (JsonObjectConst o : d["apps"].as<JsonArrayConst>()) apps.push_back(appFromJson(o));
+  customIcons.clear();
+  for (JsonPairConst kv : d["icons"].as<JsonObjectConst>()) {
+    std::vector<int32_t> px;
+    for (JsonVariantConst v : kv.value().as<JsonArrayConst>()) px.push_back(v.as<int32_t>());
+    if (px.size() == 64) customIcons.push_back({kv.key().c_str(), px});
+  }
+}
+
+static void defaults() {
+  for (const char* t : {"clock", "date"}) {
+    App* a = new App();
+    a->id = newId(); a->type = t; a->name = String(t) == "clock" ? "Clock" : "Date";
+    deserializeJson(a->cfg, defaultAppConfig(t));
+    apps.push_back(a);
+  }
+}
+
+void loadConfig() {
+  const esp_partition_t* p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
+  if (p) useFs = LittleFS.begin(true, "/littlefs", 5, p->label);
+  JsonDocument d;
+  bool ok = false;
+  if (useFs && LittleFS.exists("/zeropixel.json")) {
+    File f = LittleFS.open("/zeropixel.json", "r");
+    ok = !deserializeJson(d, f);
+    f.close();
+  } else if (!useFs) {
+    Preferences pr; pr.begin("zpcfg", true);
+    String s = pr.getString("cfg", "");
+    pr.end();
+    ok = s.length() && !deserializeJson(d, s);
+  }
+  if (ok) fromJson(d);
+  if (apps.empty()) defaults();
+}
+
+static void saveNow() {
+  JsonDocument d;
+  { Lock l; toJson(d); }
+  if (useFs) {
+    File f = LittleFS.open("/zeropixel.json.tmp", "w");
+    serializeJson(d, f);
+    f.close();
+    LittleFS.remove("/zeropixel.json");
+    LittleFS.rename("/zeropixel.json.tmp", "/zeropixel.json");
+  } else {
+    String s; serializeJson(d, s);
+    Preferences pr; pr.begin("zpcfg", false); pr.putString("cfg", s); pr.end();
+  }
+}
+
+void saveConfigSoon() { saveAt = millis() + 1500; if (!saveAt) saveAt = 1; }
+void saveConfigTick() {
+  if (saveAt && (int32_t)(millis() - saveAt) >= 0) { saveAt = 0; saveNow(); }
+}
